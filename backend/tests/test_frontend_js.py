@@ -47,6 +47,18 @@ class FrontendJavaScriptTests(unittest.TestCase):
             live.stop()
             shutil.rmtree(tmp, ignore_errors=True)
 
+    def test_report_js_against_real_server(self):
+        """Sustainability Report built from real API data (report.js)."""
+        tmp = tempfile.mkdtemp()
+        db_path = os.path.join(tmp, "report.db")
+        live = LiveServer(db_path)
+        try:
+            self.run_script("report_js_test.js", live.base,
+                            env={"PT_PYTHON": sys.executable, "PT_DB": db_path})
+        finally:
+            live.stop()
+            shutil.rmtree(tmp, ignore_errors=True)
+
 
 if __name__ == "__main__":
     unittest.main()

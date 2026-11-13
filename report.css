@@ -1,0 +1,135 @@
+/*
+ * PlastiTrack Sustainability Report - print layout.
+ *
+ * How it stays separate from the normal website:
+ *   - On screen the report is always hidden.
+ *   - Normal printing (Ctrl+P) is unchanged: the report stays hidden.
+ *   - Only when report.js adds the class "pt-print-report" to <body>
+ *     (the Download Sustainability Report button) does printing show the
+ *     report alone and hide the whole website.
+ * The report uses fixed light colours taken from style.css so that dark
+ * mode can never leak into the PDF.
+ */
+
+.pt-report{display:none}
+
+@media print{
+  .pt-report{display:none !important}
+
+  body.pt-print-report{background:#fff !important;margin:0 !important;min-height:0 !important}
+  body.pt-print-report > *:not(#pt-report){display:none !important}
+  body.pt-print-report #pt-report{display:block !important}
+}
+
+/* A4 page settings apply only to the report (named page). */
+@page plastitrack-report{size:A4 portrait;margin:13mm 13mm 14mm}
+
+.pt-report{
+  page:plastitrack-report;
+  --r-ac:#2a8f60;--r-ac2:#1e7249;--r-bar:#ea6d4e;--r-alt:#f0a66d;--r-coral-text:#b04a30;
+  --r-tx:#173125;--r-mu:#587465;--r-bd:#d8e9dd;--r-soft:#f4fbf6;--r-bg:#eaf6ee;--r-bg2:#dfeee4;
+  color:var(--r-tx);background:#fff;
+  font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  font-size:10pt;line-height:1.45;
+  -webkit-print-color-adjust:exact;print-color-adjust:exact;
+}
+.pt-report *{box-sizing:border-box}
+.pt-report h2{
+  font-size:13pt;margin:0 0 6pt;padding-left:8pt;border-left:4pt solid var(--r-ac);
+  letter-spacing:-.01em;break-after:avoid;page-break-after:avoid
+}
+.pt-report h3{font-size:10.5pt;margin:8pt 0 4pt;break-after:avoid;page-break-after:avoid}
+.pt-report p{margin:0 0 5pt}
+.pt-report .ptr-muted{color:var(--r-mu)}
+.pt-report .ptr-small{font-size:8.5pt;color:var(--r-mu)}
+
+/* Header */
+.ptr-header{
+  background:linear-gradient(135deg,var(--r-bg),var(--r-bg2));border:1px solid var(--r-bd);
+  border-radius:10pt;padding:12pt 14pt;display:flex;justify-content:space-between;gap:14pt;align-items:flex-end;
+  break-inside:avoid;page-break-inside:avoid
+}
+.ptr-eyebrow{
+  display:inline-block;padding:2pt 8pt;border-radius:99pt;background:rgba(42,143,96,.14);color:var(--r-ac2);
+  font-weight:800;font-size:8pt;letter-spacing:.12em;text-transform:uppercase
+}
+.ptr-brand{font-size:26pt;font-weight:800;letter-spacing:-.06em;line-height:1;margin:5pt 0 2pt;color:var(--r-tx)}
+.ptr-brand span{color:var(--r-ac)}
+.ptr-title{font-size:13pt;font-weight:700;margin:0;color:var(--r-tx);max-width:none}
+.ptr-meta{display:grid;grid-template-columns:auto auto;gap:2pt 10pt;font-size:8.5pt;margin:0;text-align:left;color:var(--r-tx)}
+.ptr-meta dt{color:var(--r-mu)}
+.ptr-meta dd{margin:0;font-weight:700}
+
+/* Sections */
+.ptr-section{margin-top:12pt;break-inside:avoid;page-break-inside:avoid}
+.ptr-section.ptr-flow{break-inside:auto;page-break-inside:auto}
+/* Heading + intro + table of a long section are kept on one page together
+   (Chrome does not reliably honour break-after:avoid). */
+.ptr-keep{break-inside:avoid;page-break-inside:avoid}
+.ptr-head{display:flex;justify-content:space-between;align-items:center;gap:8pt}
+.ptr-tag{
+  display:inline-block;border-radius:99pt;padding:1.5pt 7pt;font-size:8pt;font-weight:800;
+  letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;vertical-align:middle
+}
+.ptr-tag-measured{background:var(--r-ac);color:#fff}
+.ptr-tag-self{background:rgba(240,166,109,.28);border:1px solid var(--r-alt);color:var(--r-tx)}
+.ptr-tag-potential{background:#fff;border:1px solid var(--r-bar);color:var(--r-coral-text)}
+.ptr-tag-real{background:var(--r-soft);border:1px solid var(--r-bd);color:var(--r-mu)}
+
+/* Key figures */
+.ptr-kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:7pt}
+.ptr-kpi{
+  border:1px solid var(--r-bd);border-radius:8pt;background:var(--r-soft);padding:8pt 6pt;text-align:center;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:58pt
+}
+.ptr-kpi b{display:block;font-size:17pt;color:var(--r-ac);letter-spacing:-.04em;line-height:1.1}
+.ptr-kpi span{font-size:8.5pt;color:var(--r-mu)}
+.ptr-kpi.ptr-up b{color:var(--r-coral-text)}
+.ptr-ring{width:44pt;height:44pt;display:block;margin:0 auto 2pt}
+
+/* Tables and bars */
+.ptr-table{width:100%;border-collapse:collapse;font-size:9pt}
+.ptr-table th{
+  text-align:left;font-size:8pt;text-transform:uppercase;letter-spacing:.05em;color:var(--r-mu);
+  border-bottom:1.5pt solid var(--r-bd);padding:3pt 5pt
+}
+.ptr-table td{border-bottom:1px solid var(--r-bd);padding:3.5pt 5pt;vertical-align:middle}
+.ptr-table tr{break-inside:avoid;page-break-inside:avoid}
+.ptr-table .ptr-num{text-align:right;white-space:nowrap}
+.ptr-table td.ptr-barcell{width:30%}
+.ptr-track{height:7pt;border-radius:99pt;background:#eef5f0;overflow:hidden}
+.ptr-fill{height:100%;border-radius:99pt;background:linear-gradient(90deg,var(--r-bar),var(--r-alt))}
+.ptr-fill.ptr-fill-green{background:linear-gradient(90deg,var(--r-ac),#67c99a)}
+
+/* Callouts */
+.ptr-callout{
+  border:1px dashed var(--r-bd);background:var(--r-soft);border-radius:8pt;padding:7pt 9pt;margin:4pt 0;
+  break-inside:avoid;page-break-inside:avoid
+}
+.ptr-callout.ptr-callout-top{border:1px solid rgba(42,143,96,.35);border-left:4pt solid var(--r-ac);background:rgba(42,143,96,.07)}
+.ptr-callout.ptr-callout-warn{border-style:solid;border-color:var(--r-alt);background:rgba(240,166,109,.12)}
+
+/* Two columns (measured vs self-reported) */
+.ptr-cols{display:grid;grid-template-columns:1fr 1fr;gap:9pt}
+.ptr-box{border:1px solid var(--r-bd);border-radius:8pt;padding:8pt 9pt;break-inside:avoid;page-break-inside:avoid}
+.ptr-box.ptr-box-measured{border-top:3pt solid var(--r-ac)}
+.ptr-box.ptr-box-self{border-top:3pt solid var(--r-alt)}
+.ptr-box.ptr-box-potential{border-top:3pt solid var(--r-bar)}
+.ptr-box.ptr-habits{margin-top:9pt;break-inside:avoid;page-break-inside:avoid}
+.ptr-box.ptr-box-potential{margin-top:7pt}
+.ptr-list{margin:3pt 0 0;padding-left:13pt}
+.ptr-list li{margin:1.5pt 0}
+.ptr-badges{display:flex;flex-wrap:wrap;gap:5pt;margin-top:3pt}
+.ptr-badge{border:1px solid var(--r-bd);border-radius:7pt;padding:4pt 7pt;font-size:8.5pt;background:#fff}
+.ptr-badge b{display:block;font-size:9pt}
+
+/* Chart */
+.ptr-chart{width:100%;height:auto;display:block;margin-top:4pt}
+
+/* Footer */
+.ptr-footer{
+  margin-top:14pt;padding-top:7pt;border-top:1.5pt solid var(--r-bd);font-size:8pt;color:var(--r-mu);
+  break-inside:avoid;page-break-inside:avoid
+}
+.ptr-footer p{margin:0 0 3pt}
+.ptr-footer strong{color:var(--r-tx)}

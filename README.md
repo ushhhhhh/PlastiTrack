@@ -33,6 +33,25 @@ Everything else in `index.html` is an addition.
 | **6. Plastic Impact Passport** | Your saved records, latest eco score, completed challenges, change since your first save, and the cumulative estimate with its method explained. |
 | **7. Campus sustainability challenge** | Register a team, join it (one team per student), and see campus totals and the leaderboard. Sample data is hidden unless you tick **Show sample data**, and every sample row is tagged "Sample". |
 
+### Downloadable Sustainability Report (new)
+Click **Download Sustainability Report** in section 6. Your browser's print window opens; choose **Save as PDF** as the destination. Chrome and Edge suggest the file name `PlastiTrack-Sustainability-Report-<id>-<date>.pdf`.
+
+The A4 report is built only from your saved records, using the same API as the website:
+1. **Plastic footprint** (Measured): your latest saved week, with key figures, an eco-score ring and a breakdown of the seven items.
+2. **Progress and history** (Measured): a comparison with your previous save and a chart of your saved weeks. With only one save, the report says there isn't enough history yet and shows no comparison numbers.
+3. **Sustainability passport:** measured results (change since your first save, cumulative estimate, measured badges) are kept apart from self-reported achievements (completed challenges and challenge badges).
+4. **Recommendations** (Potential savings): the rule-based swaps from the item dataset, calculated from your latest saved week. A separate "General habits" list holds general advice that is not based on your data.
+5. **Campus contribution:** your team and its leaderboard rank among **real** teams only. Sample/demo data is never included, even if "Show sample data" is ticked on the dashboard.
+6. **Footer:** CO₂e is an estimate using the project's assumed factor of 3.0 kg CO₂e per kg of plastic, and the report is not a certified environmental assessment.
+
+A typical report is 2 pages; with a long history, a team and badges it can take 3. Text is never shrunk to fit.
+
+Good to know:
+- You must have saved at least one footprint first. Otherwise the button explains how.
+- If the server is not running, you get a readable message instead of a report.
+- Normal printing (Ctrl+P) is unchanged. Only the Download button switches printing to the report.
+- The printed report always uses the light colours, even in dark mode, and contains no buttons or forms.
+
 A status line at the top of section 4 shows whether the page is connected to the server.
 
 ### Backend (new)
@@ -85,6 +104,8 @@ PlastiTrack/
 ├── api.js                    ← API helper: requests, timeouts, error messages, input/ID checks
 ├── integration.js            ← logic for sections 4–7 (safe text rendering, no framework)
 ├── integration.css           ← styles for sections 4–7 only, using the original colour variables
+├── report.js                 ← Sustainability Report: loads real API data, builds the report, opens the print window
+├── report.css                ← report print layout (A4); hidden on screen and in normal printing
 ├── README.md
 ├── .gitignore
 ├── database/
@@ -136,7 +157,7 @@ calculations.py  (pure formulas)      models.py (SQL)
                                    database/plastitrack.db (SQLite)
 ```
 
-The Flask app also serves the website from the project root, through an allow-list of exactly six files: `index.html`, `style.css`, `script.js`, `api.js`, `integration.js` and `integration.css`. The database and source code are never served.
+The Flask app also serves the website from the project root, through an allow-list of exactly eight files: `index.html`, `style.css`, `script.js`, `api.js`, `integration.js`, `integration.css`, `report.js` and `report.css`. The database and source code are never served.
 
 ---
 
@@ -327,13 +348,23 @@ Badges are not stored. They are calculated from the tables above every time, so 
 
 (`.\.venv\Scripts\python.exe -m pytest backend/tests` also works if pytest is installed.)
 
-There are 75 Python tests in four files:
+There are 76 Python tests in four files:
 - `test_calculations.py` checks the formulas.
 - `test_api.py` uses the Flask test client.
 - `test_http.py` starts a real multi-threaded HTTP server on a free port, so it can test concurrent requests and server restarts.
 - `test_frontend_js.py` runs the Node.js frontend tests:
   - `js/api_js_test.js` has 14 checks of the API helper.
   - `js/integration_js_test.js` has 22 end-to-end checks. It loads the real `script.js`, `api.js` and `integration.js` into one page and talks to a real Flask server. It proves the original calculator's output is identical with the integration loaded, that saving is explicit and happens once per calculation, that sample data is hidden by default, and that team names containing HTML are shown as plain text.
+
+  - `js/report_js_test.js` has 11 checks of the Sustainability Report against a real Flask server:
+    - every figure matches the API;
+    - missing history is stated honestly, with no invented numbers;
+    - no report and no print window when nothing is saved, or when the server is down;
+    - sample data never appears, even with "Show sample data" ticked;
+    - HTML in team names prints as plain text;
+    - the report contains no buttons or forms;
+    - report-only printing is switched off again after printing.
+  - `js/fake_dom.js` is the small fake browser page these tests use.
 
 If Node.js is not installed, the JavaScript tests are skipped.
 
@@ -369,6 +400,8 @@ The tests use temporary database files and never touch `database\plastitrack.db`
 - The browser remembers your PlastiTrack ID in `localStorage` for convenience. On a shared computer, anyone using the same browser will see it.
 - For a brand-new ID, the browser console shows one "404 (NOT FOUND)" line for `/api/passport`. This is the backend's normal "no data yet" answer, and the page shows a friendly message instead.
 - There is no way yet to leave or switch teams, or to delete a saved week.
+- The Sustainability Report is created by your browser's print window ("Save as PDF"). The server does not create PDF files itself, so the exact look can differ slightly between browsers. It was tested in Chrome and Edge.
+- Anyone who knows a PlastiTrack ID can create that ID's report, because there is no login.
 - All data is **self-entered**. Weekly quantities are not verified, so even "measured" footprints are estimates from what users report.
 - Item weights and the 3.0 CO₂e factor are approximate project assumptions.
 - One team per user; there is no endpoint yet for leaving or switching teams.

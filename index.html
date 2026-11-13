@@ -4,6 +4,7 @@
 <title>PlastiTrack - Single-Use Plastic Footprint Calculator</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="integration.css">
+<link rel="stylesheet" href="report.css">
 <link rel="icon" href="data:,">
 </head>
 <body>
@@ -81,6 +82,8 @@
     <span class="mini-pill">Personal record</span>
   </div>
   <div id="pt-passport"><p class="note">Choose an ID to see your passport.</p></div>
+  <button type="button" id="pt-report-btn">Download Sustainability Report</button>
+  <p id="pt-report-msg" class="pt-msg" role="status" aria-live="polite">Creates a printable A4 report from your saved records. In the print window, choose "Save as PDF".</p>
 </section>
 
 <section id="pt-campus" class="card panel pt-card">
@@ -112,7 +115,10 @@
 </section>
 </main>
 </div>
+<!-- Sustainability report: hidden on screen, filled by report.js and printed only via the Download button. -->
+<div id="pt-report" class="pt-report" aria-hidden="true"></div>
 <script src="script.js"></script>
 <script src="api.js"></script>
 <script src="integration.js"></script>
+<script src="report.js"></script>
 </body></html>

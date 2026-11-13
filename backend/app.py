@@ -27,7 +27,8 @@ API_VERSION = "1.0"
 # database, backend code and .git folder private while letting the
 # original frontend run from the same local server without modification.
 FRONTEND_FILES = {"index.html", "style.css", "script.js",
-                  "api.js", "integration.js", "integration.css"}
+                  "api.js", "integration.js", "integration.css",
+                  "report.js", "report.css"}
 
 
 def create_app(config=None):

@@ -728,7 +728,8 @@
     checkServer();
   }
 
-  // Exposed only for automated tests; not used by the page itself.
+  // Read (never changed) by report.js for the current ID and connection
+  // status, and used by the automated tests.
   window.PlastiIntegration = { state: state, refreshAll: refreshAll };
 
   init();
