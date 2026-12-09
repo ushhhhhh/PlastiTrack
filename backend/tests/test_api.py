@@ -97,7 +97,7 @@ class HealthAndFrontendTests(ApiTestCase):
         self.assertEqual(FRONTEND_FILES, {
             "index.html", "style.css", "script.js",
             "api.js", "integration.js", "integration.css",
-            "report.js", "report.css"})
+            "report.js", "report.css", "nav.js", "site.css"})
 
     def test_integration_files_served_with_correct_types(self):
         root = os.path.dirname(os.path.dirname(os.path.dirname(
@@ -106,7 +106,9 @@ class HealthAndFrontendTests(ApiTestCase):
                             ("integration.js", "javascript"),
                             ("integration.css", "text/css"),
                             ("report.js", "javascript"),
-                            ("report.css", "text/css")):
+                            ("report.css", "text/css"),
+                            ("nav.js", "javascript"),
+                            ("site.css", "text/css")):
             path = os.path.join(root, name)
             r = self.client.get("/" + name)
             if not os.path.exists(path):

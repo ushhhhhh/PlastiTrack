@@ -4,9 +4,57 @@ PlastiTrack is an Environmental Studies (EVS) college project that helps student
 
 - **Phase 1 (frontend):** a browser-based Single-Use Plastic Footprint Calculator (`index.html`, `style.css`, `script.js`).
 - **Phase 2:** a Python/Flask + SQLite **backend** that adds saved history, eco challenges, a personal Plastic Impact Passport and a campus team challenge.
-- **Phase 3 (integration):** the website is connected to the backend through four new sections (4–7) at the bottom of the page. The original calculator, layout and design are kept.
+- **Phase 3 (integration):** the website is connected to the backend. The original calculator and its design are kept.
+- **Phase 4 (platform):** a Home page and seven navigation pages present PlastiTrack as a personal and campus-wide plastic sustainability platform, not just a calculator.
 
-The original calculator still works on its own, even if you open `index.html` directly from disk without the server. The new sections need the server and say so clearly when it is not running.
+The original calculator still works on its own, even if you open `index.html` directly from disk without the server. The other pages need the server and say so clearly when it is not running.
+
+## Why PlastiTrack is more than a calculator
+> **Understand your plastic use. Make a difference.**
+
+A one-off calculator gives a single number and stops. PlastiTrack keeps going:
+1. It saves each week you record and compares your weeks.
+2. It turns better habits into challenges and badges.
+3. It gathers everything in a personal **Plastic Impact Passport**.
+4. It lets your progress count towards a **campus team**.
+5. It produces a downloadable report.
+
+No single feature is new on its own; the value is in the combination.
+
+The workflow is **Measure → Reflect → Improve → Participate**.
+
+Honest by design:
+- Every number is labelled **Measured**, **Estimated**, **Potential** or **Self-reported**.
+- Challenges are never counted as plastic savings.
+- No artificial intelligence is used: all calculations and recommendations are rule-based.
+
+### Pages
+The website is one page with seven views, switched by `nav.js` through the address (`#home`, `#calculator` …). One page means your calculation and PlastiTrack ID are shared by every view. Browser Back/Forward and bookmarks work. If `nav.js` fails to load, all views are simply shown one after another.
+
+| Page | Address | Contents |
+|---|---|---|
+| Home | `#home` | A minimal, editorial introduction: heading and one "Explore PlastiTrack" button; the two featured capabilities (Impact Passport and Campus Community); the other features as a numbered list; the four-step workflow; and a short note about the numbers. It has its own warm off-white (or dark neutral) background, used on Home only. |
+| Footprint Calculator | `#calculator` | The original calculator (sections 1–3, unchanged) and **Save this week** |
+| My Dashboard | `#dashboard` | Saved weeks and the latest-vs-previous comparison |
+| Eco Challenges | `#challenges` | Challenges and badges (self-reported) |
+| Impact Passport | `#passport` | Signature feature: your personal sustainability record |
+| Campus Community | `#campus` | Signature feature: teams, campus summary and leaderboard |
+| Sustainability Report | `#report` | Download the PDF report |
+
+On every page except Home, a bar at the top shows your PlastiTrack ID and whether the server is connected.
+
+### One design system for every page
+All seven pages share the Home page's design:
+- **Colours:** warm off-white in light mode, deep charcoal / forest green in dark mode, with one muted forest/mint accent.
+- **Typography:** serif headings over the site's sans-serif text.
+- **Surfaces:** thin borders and hairline dividers instead of gradients, glows or shadows.
+- **Controls:** the same quiet button, the same header and the same navigation pill.
+
+It lives in `site.css`. That file points the original colour variables of `style.css` and `integration.css` at the Home palette, so those files are not modified. The printed Sustainability Report keeps its own fixed A4 colours (`report.css`). An automated browser audit checks every page in both themes for:
+- the Home background, and no gradients or shadows;
+- buttons identical to Home's;
+- a header identical to Home's;
+- WCAG AA text contrast.
 
 ---
 
@@ -23,18 +71,18 @@ The original calculator still works on its own, even if you open `index.html` di
 - "3. AI recommendations" → "3. Recommendations"
 - The "Planned: ML/LLM" note now reads "Recommendations come from a rule-based engine over a plastic dataset."
 
-Everything else in `index.html` is an addition.
+The original header and the calculator markup (sections 1–3) are kept unchanged inside the Footprint Calculator page.
 
-### Website sections connected to the backend (new)
-| Section | What you can do |
+### Features connected to the backend
+| Feature | What you can do |
 |---|---|
-| **4. Save & track your progress** | Choose a PlastiTrack ID and save the footprint you just calculated, using the explicit **Save** button (Calculate never saves by itself). See whether your plastic use is going up or down, and list your saved weeks. |
-| **5. Eco challenges** | Join challenges, mark them completed (self-reported) and see your badges, each labelled *Self-reported* or *Measured*. |
-| **6. Plastic Impact Passport** | Your saved records, latest eco score, completed challenges, change since your first save, and the cumulative estimate with its method explained. |
-| **7. Campus sustainability challenge** | Register a team, join it (one team per student), and see campus totals and the leaderboard. Sample data is hidden unless you tick **Show sample data**, and every sample row is tagged "Sample". |
+| **Save this week** (Calculator) and **My Dashboard** | Choose a PlastiTrack ID and save the footprint you just calculated, using the explicit **Save** button (Calculate never saves by itself). See whether your plastic use is going up or down, and list your saved weeks. |
+| **Eco Challenges** | Join challenges, mark them completed (self-reported) and see your badges, each labelled *Self-reported* or *Measured*. |
+| **Plastic Impact Passport** | Your saved records, latest eco score, completed challenges, change since your first save, and the cumulative estimate with its method explained. |
+| **Campus Community** | Register a team, join it (one team per student), and see campus totals and the leaderboard. Sample data is hidden unless you tick **Show sample data**, and every sample row is tagged "Sample". |
 
-### Downloadable Sustainability Report (new)
-Click **Download Sustainability Report** in section 6. Your browser's print window opens; choose **Save as PDF** as the destination. Chrome and Edge suggest the file name `PlastiTrack-Sustainability-Report-<id>-<date>.pdf`.
+### Downloadable Sustainability Report
+Open the **Sustainability Report** page and click **Download Sustainability Report**. Your browser's print window opens; choose **Save as PDF** as the destination. Chrome and Edge suggest the file name `PlastiTrack-Sustainability-Report-<id>-<date>.pdf`.
 
 The A4 report is built only from your saved records, using the same API as the website:
 1. **Plastic footprint** (Measured): your latest saved week, with key figures, an eco-score ring and a breakdown of the seven items.
@@ -52,7 +100,6 @@ Good to know:
 - Normal printing (Ctrl+P) is unchanged. Only the Download button switches printing to the report.
 - The printed report always uses the light colours, even in dark mode, and contains no buttons or forms.
 
-A status line at the top of section 4 shows whether the page is connected to the server.
 
 ### Backend (new)
 | Feature | What it does |
@@ -99,11 +146,13 @@ No paid APIs, cloud services or external network calls are used. After the one-t
 
 ```
 PlastiTrack/
-├── index.html                ← original page + new sections 4–7 (additions only, plus the 3 wording fixes)
+├── index.html                ← Home page + seven views; original header and calculator kept unchanged
+├── nav.js                    ← page navigation (one view at a time, by address hash)
+├── site.css                  ← Home page and navigation styles (original colour variables)
 ├── style.css, script.js      ← original frontend (unchanged)
 ├── api.js                    ← API helper: requests, timeouts, error messages, input/ID checks
-├── integration.js            ← logic for sections 4–7 (safe text rendering, no framework)
-├── integration.css           ← styles for sections 4–7 only, using the original colour variables
+├── integration.js            ← logic for the backend features (safe text rendering, no framework)
+├── integration.css           ← styles for the backend features, using the original colour variables
 ├── report.js                 ← Sustainability Report: loads real API data, builds the report, opens the print window
 ├── report.css                ← report print layout (A4); hidden on screen and in normal printing
 ├── README.md
@@ -135,7 +184,7 @@ PlastiTrack/
 - **User IDs** are trimmed and lowercased before every request. The `sample_` prefix is refused.
 - **Before saving**, values are checked with the backend's rules: numbers from 0 to 10,000, and an empty box counts as 0. Negative or too-large values are named in a message and are not saved. The original calculator display is not affected.
 - **Safe text:** all new content is built with `textContent`, never `innerHTML`, so text that users type (such as team names) can never run as code.
-- The page must be opened at `http://127.0.0.1:5000/` to use sections 4–7. Opened from disk, the calculator works and the status line explains how to start the server.
+- The page must be opened at `http://127.0.0.1:5000/` to use the features that need the server. Opened from disk, the calculator works and the status line explains how to start the server.
 
 Differences from the suggested structure, and why:
 - `services/passport_service.py` and `services/campus_service.py` were added so each feature's rules live in one place.
@@ -157,7 +206,7 @@ calculations.py  (pure formulas)      models.py (SQL)
                                    database/plastitrack.db (SQLite)
 ```
 
-The Flask app also serves the website from the project root, through an allow-list of exactly eight files: `index.html`, `style.css`, `script.js`, `api.js`, `integration.js`, `integration.css`, `report.js` and `report.css`. The database and source code are never served.
+The Flask app also serves the website from the project root, through an allow-list of exactly ten files: `index.html`, `style.css`, `script.js`, `api.js`, `integration.js`, `integration.css`, `report.js`, `report.css`, `nav.js` and `site.css`. The database and source code are never served.
 
 ---
 
@@ -348,7 +397,7 @@ Badges are not stored. They are calculated from the tables above every time, so 
 
 (`.\.venv\Scripts\python.exe -m pytest backend/tests` also works if pytest is installed.)
 
-There are 76 Python tests in four files:
+There are 77 Python tests in four files:
 - `test_calculations.py` checks the formulas.
 - `test_api.py` uses the Flask test client.
 - `test_http.py` starts a real multi-threaded HTTP server on a free port, so it can test concurrent requests and server restarts.
@@ -364,6 +413,14 @@ There are 76 Python tests in four files:
     - HTML in team names prints as plain text;
     - the report contains no buttons or forms;
     - report-only printing is switched off again after printing.
+  - `js/nav_js_test.js` has 10 checks of the page navigation and the Home page:
+    - exactly one view is shown, and Back, skip link and unknown addresses behave correctly;
+    - the seven pages appear in order;
+    - every existing feature sits in the right page and all original ids are kept;
+    - the original header and calculator markup are unchanged, and calculator output is identical;
+    - the required Home text, the single button, the featured capabilities and the workflow are present;
+    - Home has no illustrations, icons, badges or emoji;
+    - no AI claims, no percentages and no "unique/best" claims on Home.
   - `js/fake_dom.js` is the small fake browser page these tests use.
 
 If Node.js is not installed, the JavaScript tests are skipped.
@@ -396,7 +453,8 @@ The tests use temporary database files and never touch `database\plastitrack.db`
 - No rate limiting, and no protection against someone creating many fake users or teams.
 - User ids are case-sensitive. The frontend integration should normalise them (for example, lowercase) before sending.
 - The backend rejects quantities above 10 000 per item per week. The original frontend does not limit this, so the integration step should validate the same way or show the backend's error message.
-- The API must be called from the same origin: open the page at `http://127.0.0.1:5000/`, not by double-clicking `index.html`. CORS is not enabled. When opened from disk, the calculator still works and sections 4–7 show how to start the server.
+- The API must be called from the same origin: open the page at `http://127.0.0.1:5000/`, not by double-clicking `index.html`. CORS is not enabled. When opened from disk, the calculator still works and the status bar shows how to start the server.
+- Normal printing (Ctrl+P) prints the page you are viewing, without the navigation. Before the pages existed, it printed the whole site at once. The Sustainability Report is unaffected.
 - The browser remembers your PlastiTrack ID in `localStorage` for convenience. On a shared computer, anyone using the same browser will see it.
 - For a brand-new ID, the browser console shows one "404 (NOT FOUND)" line for `/api/passport`. This is the backend's normal "no data yet" answer, and the page shows a friendly message instead.
 - There is no way yet to leave or switch teams, or to delete a saved week.

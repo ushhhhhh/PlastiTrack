@@ -183,7 +183,7 @@
       refreshAll();
     }).catch(function (err) {
       state.online = false;
-      setBanner("warn", errorText(err) + " The calculator above still works without the server.");
+      setBanner("warn", errorText(err) + " The footprint calculator still works without the server.");
       showOffline();
     }).then(updateSaveButton);
   }

@@ -28,7 +28,7 @@ API_VERSION = "1.0"
 # original frontend run from the same local server without modification.
 FRONTEND_FILES = {"index.html", "style.css", "script.js",
                   "api.js", "integration.js", "integration.css",
-                  "report.js", "report.css"}
+                  "report.js", "report.css", "nav.js", "site.css"}
 
 
 def create_app(config=None):

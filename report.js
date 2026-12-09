@@ -133,8 +133,8 @@
         var history = required[0], passport = required[1];
         if (!history || !history.total_records || !history.records.length) {
           throw new ReportError("There are no saved footprints for \"" + userId + "\" yet. " +
-            "Calculate your footprint (section 1), then click \"Save this week's footprint\" " +
-            "(section 4). The report is built from saved records only.");
+            "In the Footprint Calculator, calculate your footprint and click \"Save this week's footprint\". " +
+            "The report is built from saved records only.");
         }
         if (!passport) {
           throw new ReportError("Your passport could not be loaded. Please try again.");
@@ -437,7 +437,7 @@
     var s = section("5. Campus contribution", tag("real", "Real participants only"));
     var team = d.passport.team;
     if (!team) {
-      append(s, el("p", null, "You are not in a campus team yet. Join one in section 7 of PlastiTrack to take part."));
+      append(s, el("p", null, "You are not in a campus team yet. Join one in PlastiTrack's Campus Community to take part."));
     } else if (team.team_is_sample) {
       append(s, el("p", null, "Your account is linked to a sample (demo) team, so no campus result is shown."));
     } else {
@@ -558,7 +558,7 @@
       return;
     }
     if (!st.userId) {
-      setMsg("Choose your PlastiTrack ID in section 4 first.", "error");
+      setMsg("Choose your PlastiTrack ID above first.", "error");
       return;
     }
     button.disabled = true;

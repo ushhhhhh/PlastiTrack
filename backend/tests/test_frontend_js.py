@@ -32,6 +32,10 @@ class FrontendJavaScriptTests(unittest.TestCase):
     def test_api_js(self):
         self.run_script("api_js_test.js")
 
+    def test_nav_js_and_home_page(self):
+        """Page views (nav.js) and Home page content/accuracy."""
+        self.run_script("nav_js_test.js")
+
     def test_integration_js_against_real_server(self):
         """script.js + api.js + integration.js in one page, talking to a
         real Flask server on a temporary database."""

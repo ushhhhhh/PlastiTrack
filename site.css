@@ -1,0 +1,322 @@
+/*
+ * PlastiTrack site design: page navigation, the shared design system and the
+ * Home page. The Home page is the visual reference; its palette and type are
+ * applied to every page here. style.css, integration.css and report.css are
+ * NOT modified: their colour variables are pointed at the Home palette below
+ * and a few hard-coded gradients/shadows are replaced. The printed
+ * Sustainability Report keeps its own fixed colours (report.css).
+ */
+
+/* ---------- Views (only when nav.js is running) ---------- */
+.pt-view{display:grid;gap:18px}
+.pt-view:focus{outline:none}
+html.pt-views .pt-view{display:none}
+html.pt-views .pt-view.is-active{display:grid}
+html.pt-views[data-view="home"] #pt-idbar{display:none}
+
+/* Compact brand header on every view. */
+html.pt-views .hero{padding:24px 8px 8px}
+html.pt-views .brand-wrap{margin:12px 0 6px}
+html.pt-views .hero h1{font-size:clamp(2.2rem,5vw,2.9rem)}
+
+/* ---------- Skip link ---------- */
+.pt-skip{position:absolute;left:-999px;top:8px;background:var(--card);color:var(--tx);padding:8px 12px;border-radius:10px;z-index:50}
+.pt-skip:focus{left:12px}
+
+/* ---------- Navigation ---------- */
+.pt-nav{
+  position:sticky;top:0;z-index:20;display:flex;flex-wrap:wrap;gap:3px;
+  margin:4px 0 16px;padding:9px 0;border-bottom:1px solid var(--bd);
+  background:var(--bg-strong);
+  background:color-mix(in srgb, var(--bg-strong) 86%, transparent);
+  -webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)
+}
+.pt-nav a{
+  padding:7px 11px;border-radius:999px;color:var(--mu);font-weight:700;font-size:.84rem;
+  text-decoration:none;border:1px solid transparent;white-space:nowrap
+}
+/* Targets of in-page links are not hidden behind the sticky navigation. */
+html.pt-views [id]{scroll-margin-top:72px}
+.pt-nav a:hover{color:var(--ac-strong);border-color:var(--bd);background:var(--card-soft)}
+.pt-nav a:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+.pt-nav a[aria-current="page"]{background:var(--ac);color:var(--card);border-color:transparent}
+
+/* ---------- ID bar ---------- */
+.pt-idbar{padding:16px 20px}
+.pt-idbar .pt-status{margin-top:0}
+.pt-idbar .pt-field{margin-bottom:0}
+.pt-idbar .note{margin-bottom:0}
+
+/* ---------- Shared bits (used by the feature pages) ---------- */
+.pt-intro{color:var(--mu);margin:2px 0 14px;max-width:760px}
+.pt-signature-label{
+  display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;
+  font-size:.7rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase;white-space:nowrap;
+  color:var(--tx);background:rgba(240,166,109,.16);border:1px solid var(--accent-alt)
+}
+.pt-signature-label svg{width:12px;height:12px;fill:var(--accent-alt);stroke:none}
+.pt-card a{color:var(--ac-strong)}
+
+/* ---------- Featured views (Passport, Campus) ---------- */
+.pt-featured{border-top:5px solid var(--ac)}
+.pt-featured-campus{border-top-color:var(--accent-alt)}
+.pt-report-contents{margin:0 0 6px;padding-left:20px;color:var(--mu)}
+.pt-report-contents li{margin:4px 0}
+.pt-report-contents b{color:var(--tx)}
+
+/* ---------- Responsive (shared) ---------- */
+@media (max-width: 600px){
+  /* All seven pages stay visible: wrap onto rows and scroll away with the page. */
+  .pt-nav{position:static;flex-wrap:wrap;gap:4px;padding:8px 0;background:transparent;-webkit-backdrop-filter:none;backdrop-filter:none}
+  .pt-nav a{padding:6px 10px;font-size:.8rem;border-color:var(--bd)}
+  .pt-nav a[aria-current="page"]{border-color:transparent}
+  html.pt-views [id]{scroll-margin-top:12px}
+  .pt-idbar{padding:14px 16px}
+}
+
+/* =====================================================================
+   DESIGN SYSTEM (all pages) - taken from the Home page.
+   Light: warm off-white. Dark: deep charcoal / forest green.
+   ===================================================================== */
+#pt-view-home,
+html.pt-views{
+  --ph-bg:#f7f5f0;          /* warm off-white */
+  --ph-ink:#1f2a24;         /* deep charcoal-green */
+  --ph-mu:#5f6a63;
+  --ph-line:#e2ddd2;
+  --ph-accent:#3d6b52;      /* muted forest green */
+  --ph-accent-strong:#2f5641;
+  --ph-serif:"Iowan Old Style","Palatino Linotype",Palatino,"Book Antiqua",Georgia,serif;
+  /* surfaces and states for the feature pages, in the same family */
+  --ph-surface:#fbfaf6;
+  --ph-surface-2:#f1eee6;
+  --ph-field:#ffffff;
+  --ph-warn:#a5523b;        /* muted terracotta: increases, errors */
+  --ph-warm:#8a6d45;        /* muted sand: sample data, self-reported */
+}
+@media (prefers-color-scheme: dark){
+  #pt-view-home,
+  html.pt-views{
+    --ph-bg:#161b18;--ph-ink:#e6ebe7;--ph-mu:#a2aca6;--ph-line:#2c3430;
+    --ph-accent:#8dbb9c;--ph-accent-strong:#a8cfb4;
+    --ph-surface:#1a201c;--ph-surface-2:#1f2722;--ph-field:#111512;
+    --ph-warn:#d99079;--ph-warm:#c9aa80;
+  }
+}
+
+/* Point the original style.css / integration.css colour variables at the
+   Home palette, so every existing component follows it. */
+html.pt-views{
+  --bg:var(--ph-bg);--bg-strong:var(--ph-bg);--card:var(--ph-surface);--card-soft:var(--ph-surface-2);
+  --tx:var(--ph-ink);--mu:var(--ph-mu);--ac:var(--ph-accent);--ac-strong:var(--ph-accent-strong);
+  --accent-alt:var(--ph-warm);--bd:var(--ph-line);--bar:var(--ph-warn);--shadow:none;
+}
+
+/* Page frame (all pages): plain background, one quiet header and navigation. */
+html.pt-views body{background:var(--ph-bg);color:var(--ph-ink)}
+html.pt-views .hero .eyebrow,
+html.pt-views .hero .brand-badge,
+html.pt-views .hero > p{display:none}
+html.pt-views .hero h1{color:var(--ph-ink)}
+html.pt-views .hero h1 span{color:var(--ph-accent)}
+html.pt-views .pt-nav{
+  background:var(--ph-bg);background:color-mix(in srgb, var(--ph-bg) 92%, transparent);border-bottom-color:var(--ph-line)
+}
+html.pt-views .pt-nav a{color:var(--ph-mu)}
+html.pt-views .pt-nav a:hover{color:var(--ph-ink);background:transparent;border-color:var(--ph-line)}
+html.pt-views .pt-nav a[aria-current="page"]{background:var(--ph-accent);color:var(--ph-bg);border-color:transparent}
+
+/* ---------- Feature pages: surfaces and type ---------- */
+html.pt-views .card{
+  background:var(--ph-surface);border:1px solid var(--ph-line);border-radius:10px;box-shadow:none;padding:28px 30px
+}
+html.pt-views .card h2{
+  font-family:var(--ph-serif);font-weight:500;font-size:1.55rem;line-height:1.25;letter-spacing:-.005em;color:var(--ph-ink)
+}
+html.pt-views .card > h2:first-child{margin:0 0 16px}
+html.pt-views .section-header{align-items:baseline;margin-bottom:14px}
+html.pt-views .section-header h2{margin:0}
+html.pt-views .mini-pill,
+html.pt-views .pt-signature-label{
+  background:none;border:0;border-radius:0;padding:0;box-shadow:none;
+  font-size:.72rem;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--ph-mu)
+}
+html.pt-views .pt-signature-label{color:var(--ph-accent)}
+html.pt-views .pt-signature-label svg{display:none}
+html.pt-views .pt-featured,
+html.pt-views .pt-featured-campus{border-top:2px solid var(--ph-accent)}
+html.pt-views .pt-sub{font-size:1rem;font-weight:600;color:var(--ph-ink);margin:28px 0 10px}
+html.pt-views .pt-intro{line-height:1.7;max-width:42em;margin:0 0 18px}
+html.pt-views .note{color:var(--ph-mu)}
+html.pt-views .pt-report-contents{line-height:1.7}
+
+/* Buttons and form fields use the site font (browsers default them to Arial). */
+html.pt-views button,
+html.pt-views input,
+html.pt-views select,
+html.pt-views textarea{font-family:inherit}
+
+/* ---------- Buttons (same as Home's "Explore PlastiTrack") ---------- */
+html.pt-views button{
+  width:auto;background:var(--ph-accent);color:var(--ph-bg);border:0;border-radius:6px;box-shadow:none;
+  padding:12px 22px;font-weight:600;font-size:.97rem;letter-spacing:.01em;
+  transform:none;filter:none;transition:background-color .15s ease
+}
+html.pt-views button:hover{background:var(--ph-accent-strong);transform:none;box-shadow:none;filter:none}
+html.pt-views button:active{transform:none}
+html.pt-views button:focus-visible{outline:2px solid var(--ph-accent);outline-offset:3px}
+html.pt-views button:disabled,
+html.pt-views button:disabled:hover{background:var(--ph-accent);opacity:.45;cursor:not-allowed}
+
+/* ---------- Inputs ---------- */
+html.pt-views input[type=number],
+html.pt-views .pt-card input[type=text],
+html.pt-views .pt-card select{
+  background:var(--ph-field);color:var(--ph-ink);border:1px solid var(--ph-line);border-radius:6px;
+  box-shadow:none;font-weight:600
+}
+html.pt-views input[type=number]:focus,
+html.pt-views .pt-card input[type=text]:focus,
+html.pt-views .pt-card select:focus{
+  outline:none;border-color:var(--ph-accent);box-shadow:0 0 0 3px color-mix(in srgb, var(--ph-accent) 22%, transparent)
+}
+html.pt-views .pt-card input[type=text]::placeholder{color:var(--ph-mu);opacity:.8}
+html.pt-views .pt-card select option{color:var(--ph-ink);background:var(--ph-field)}
+
+/* ---------- Calculator ---------- */
+html.pt-views .row{border-bottom-color:var(--ph-line);padding:14px 4px}
+html.pt-views .row div{font-weight:600;font-size:1.02rem;letter-spacing:0}
+html.pt-views .row small{color:var(--ph-mu);font-weight:400}
+
+/* Result figures (calculator, dashboard, passport, campus): editorial numbers, no boxes. */
+html.pt-views .stats{gap:0 28px}
+html.pt-views .stat{
+  background:none;border:0;border-top:1px solid var(--ph-line);border-radius:0;padding:14px 0 8px;text-align:left
+}
+html.pt-views .stat b{
+  font-family:var(--ph-serif);font-weight:500;font-size:1.9rem;letter-spacing:-.01em;color:var(--ph-ink)
+}
+html.pt-views .stat span{color:var(--ph-mu);font-size:.86rem}
+html.pt-views .bar{background:var(--ph-accent);height:6px;border-radius:3px;box-shadow:none;opacity:.85}
+
+/* Recommendation, challenge and passport entries: rows with hairlines, not cards. */
+html.pt-views .alt{
+  background:none;border:0;border-top:1px solid var(--ph-line);border-radius:0;box-shadow:none;
+  padding:16px 0;margin:0
+}
+html.pt-views .alt:last-child{border-bottom:1px solid var(--ph-line)}
+html.pt-views .alt.hl{border-top:2px solid var(--ph-accent)}
+html.pt-views .tag{
+  background:none;border:1px solid var(--ph-accent);color:var(--ph-accent-strong);border-radius:999px;
+  padding:1px 8px;font-size:.66rem;font-weight:600;letter-spacing:.08em;text-transform:uppercase
+}
+
+/* ---------- Status, states, badges, sample data ---------- */
+html.pt-views .pt-status{background:none;border:1px solid var(--ph-line);border-radius:6px;color:var(--ph-mu);font-weight:500}
+html.pt-views .pt-status.pt-ok{color:var(--ph-accent-strong);border-color:color-mix(in srgb, var(--ph-accent) 45%, transparent);background:none}
+html.pt-views .pt-status.pt-warn{color:var(--ph-ink);border-color:var(--ph-warn);background:color-mix(in srgb, var(--ph-warn) 8%, transparent)}
+html.pt-views .pt-state{background:none;border:1px solid var(--ph-line);color:var(--ph-mu);font-weight:600}
+html.pt-views .pt-state.pt-state-joined{color:var(--ph-accent-strong);border-color:var(--ph-accent)}
+html.pt-views .pt-state.pt-state-completed{background:var(--ph-accent);color:var(--ph-bg);border-color:transparent}
+html.pt-views .pt-chips{gap:10px}
+html.pt-views .pt-chip{background:var(--ph-surface-2);border:1px solid var(--ph-line);border-radius:8px;padding:10px 14px}
+html.pt-views .pt-chip b{color:var(--ph-ink);font-weight:600}
+html.pt-views .pt-chip span,
+html.pt-views .pt-chip small{display:block}
+html.pt-views .pt-chip small{margin-top:4px;color:var(--ph-mu);font-size:.78rem}
+html.pt-views .pt-sample{background:none;border:1px solid var(--ph-warm);color:var(--ph-warm);font-weight:600}
+html.pt-views .pt-sample-banner{background:none;border:1px dashed var(--ph-warm);border-radius:6px;color:var(--ph-ink)}
+html.pt-views .pt-table th{color:var(--ph-mu);font-weight:600;border-bottom-color:var(--ph-line)}
+html.pt-views .pt-table td{border-bottom-color:var(--ph-line)}
+html.pt-views .pt-check{color:var(--ph-mu)}
+
+@media (max-width: 600px){
+  html.pt-views .card{padding:22px 18px}
+  html.pt-views .card h2{font-size:1.4rem}
+}
+
+/* =====================================================================
+   HOME PAGE CONTENT (inside #pt-view-home only)
+   ===================================================================== */
+#pt-view-home{gap:0;color:var(--ph-ink)}
+
+.ph-hero{padding:64px 8px 72px;border-bottom:1px solid var(--ph-line)}
+.ph-overline,.ph-label,.ph-tag{
+  font-size:.74rem;letter-spacing:.14em;text-transform:uppercase;color:var(--ph-mu);font-weight:600
+}
+.ph-overline,.ph-label,.ph-tag,.ph-title,.ph-h{margin:0}
+.ph-overline{margin-bottom:22px}
+.ph-title{
+  font-family:var(--ph-serif);font-weight:500;font-size:clamp(2.3rem,5.2vw,3.5rem);line-height:1.1;
+  letter-spacing:-.01em;color:var(--ph-ink);text-wrap:balance
+}
+.ph-line{display:block}  /* one sentence per line where it fits */
+.ph-lead{font-size:1.14rem;line-height:1.65;color:var(--ph-mu);max-width:33em;margin:22px 0 34px}
+.ph-button{
+  display:inline-block;padding:12px 22px;border-radius:6px;background:var(--ph-accent);color:var(--ph-bg);
+  font-weight:600;font-size:.97rem;letter-spacing:.01em;text-decoration:none;transition:background-color .15s ease
+}
+.ph-button:hover{background:var(--ph-accent-strong)}
+.ph-button:focus-visible,.ph-link:focus-visible{outline:2px solid var(--ph-accent);outline-offset:3px}
+
+.ph-section{padding:60px 8px;border-bottom:1px solid var(--ph-line)}
+.ph-section.ph-closing{border-bottom:0;padding-bottom:24px}
+.ph-head{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.2fr);gap:40px;align-items:baseline}
+.ph-h{font-family:var(--ph-serif);font-weight:500;font-size:clamp(1.55rem,2.8vw,2.05rem);line-height:1.2;color:var(--ph-ink);text-wrap:balance}
+.ph-arrow{color:var(--ph-mu);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-weight:400;margin:0 .15em}
+.ph-text{color:var(--ph-mu);line-height:1.7;max-width:38em;margin:14px 0 0}
+.ph-closing .ph-text{margin:0;font-size:.95rem}
+
+.ph-link{
+  color:var(--ph-accent-strong);font-weight:600;text-decoration:none;border-bottom:1px solid var(--ph-line);
+  padding-bottom:1px;white-space:nowrap
+}
+.ph-link::after{content:" →"}
+.ph-link:hover{border-bottom-color:var(--ph-accent)}
+
+/* The two featured capabilities: equal columns, a single accent rule, no cards. */
+.ph-featured{display:grid;grid-template-columns:1fr 1fr;gap:48px;margin-top:48px}
+.ph-featured article{border-top:2px solid var(--ph-accent);padding-top:22px}
+.ph-tag{color:var(--ph-accent)}
+.ph-featured h3{font-family:var(--ph-serif);font-weight:500;font-size:1.55rem;line-height:1.25;margin:10px 0 12px}
+.ph-featured article > p:not(.ph-tag){color:var(--ph-mu);line-height:1.7;margin:0 0 16px}
+
+/* Remaining capabilities: a quiet numbered list. */
+.ph-list{list-style:none;margin:56px 0 0;padding:0}
+.ph-list li{
+  display:grid;grid-template-columns:3rem minmax(0,14rem) minmax(0,1fr);gap:24px;align-items:baseline;
+  padding:20px 0;border-top:1px solid var(--ph-line)
+}
+.ph-list li:last-child{border-bottom:1px solid var(--ph-line)}
+.ph-num{font-family:var(--ph-serif);color:var(--ph-mu);font-size:1.05rem;font-variant-numeric:lining-nums tabular-nums}
+.ph-list h3{margin:0;font-size:1.02rem;font-weight:600;color:var(--ph-ink)}
+.ph-list p{margin:0;color:var(--ph-mu);line-height:1.65}
+
+/* Workflow: four numbered columns. */
+.ph-steps{list-style:none;margin:44px 0 0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:36px}
+.ph-steps li{border-top:1px solid var(--ph-line);padding-top:18px}
+.ph-steps .ph-num{color:var(--ph-accent)}
+.ph-steps h3{font-size:1.05rem;font-weight:600;margin:8px 0;color:var(--ph-ink)}
+.ph-steps p{color:var(--ph-mu);line-height:1.65;font-size:.96rem;margin:0 0 12px}
+
+@media (max-width: 900px){
+  .ph-steps{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:32px}
+}
+@media (max-width: 760px){
+  .ph-hero{padding:40px 0 48px}
+  .ph-section{padding:44px 0}
+  .ph-head{grid-template-columns:1fr;gap:10px}
+  .ph-featured{grid-template-columns:1fr;gap:36px;margin-top:36px}
+  .ph-list{margin-top:40px}
+  .ph-list li{grid-template-columns:2.5rem minmax(0,1fr);gap:4px 14px}
+  .ph-list li p{grid-column:2}
+}
+@media (max-width: 560px){
+  .ph-steps{grid-template-columns:1fr;row-gap:26px}
+  .ph-link{white-space:normal}
+}
+
+/* ---------- Normal printing: print the current view without the navigation ---------- */
+@media print{
+  .pt-nav,.pt-skip{display:none !important}
+}

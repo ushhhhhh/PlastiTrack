@@ -85,6 +85,8 @@ class Element {
     if (k === "class") this.className = String(v); else if (k === "id") this.id = String(v);
   }
   getAttribute(k) { return k === "class" ? this.className : this.attributes[k]; }
+  removeAttribute(k) { delete this.attributes[k]; }
+  focus() { this.ownerDocument.activeElement = this; }
   addEventListener(type, fn) { (this.listeners[type] = this.listeners[type] || []).push(fn); }
   removeEventListener(type, fn) { this.listeners[type] = (this.listeners[type] || []).filter((f) => f !== fn); }
   dispatch(type, extra) {
@@ -112,6 +114,8 @@ class Document {
     this.innerHTMLWrites = [];
     this.listeners = {};
     this.title = (html.match(/<title>([^<]*)<\/title>/) || [])[1] || "";
+    this.documentElement = new Element(this, "html");
+    this.activeElement = null;
     this.body = new Element(this, "body");
     for (const m of html.matchAll(/<(\w+)([^>]*\bid="([^"]+)"[^>]*)>/g)) {
       const attrs = {};
@@ -154,7 +158,8 @@ function makePage(options) {
   const winListeners = {};
   const ctx = {
     document: doc,
-    location: { protocol: options.protocol || "http:" },
+    location: { protocol: options.protocol || "http:", hash: options.hash || "" },
+    scrollTo: () => {},
     localStorage: {
       getItem: (k) => (k in storage ? storage[k] : null),
       setItem: (k, v) => { storage[k] = String(v); },
@@ -196,6 +201,10 @@ function makePage(options) {
   return {
     ctx, doc, $, calls, prints, settle, winListeners,
     text: (id) => $(id).textContent,
+    navigate: (hash) => {
+      ctx.location.hash = hash;
+      (winListeners.hashchange || []).slice().forEach((fn) => fn({ type: "hashchange" }));
+    },
     setInputs: (values) => { for (const [id, v] of Object.entries(values)) $("q_" + id).value = String(v); },
     useId: (raw) => { $("pt-user").value = raw; $("pt-user-set").click(); },
     findAll: (root, pred) => findAll(root, pred),

@@ -250,7 +250,7 @@ test("file:// page: calculator works, banner explains, no requests", async () =>
   assert.strictEqual(page.text("sW"), "212");
   assert.match(page.$("pt-server").className, /pt-warn/);
   assert.match(page.text("pt-server"), /opened from a file/);
-  assert.match(page.text("pt-server"), /calculator above still works/);
+  assert.match(page.text("pt-server"), /calculator still works/);
   assert.strictEqual(page.calls.length, 0);
   assert.strictEqual(page.$("pt-save").disabled, true);
 });
