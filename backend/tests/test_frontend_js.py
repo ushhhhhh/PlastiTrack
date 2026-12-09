@@ -17,6 +17,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(os.path.dirname(HERE))
 JS_DIR = os.path.join(HERE, "js")
 NODE = shutil.which("node")
+# The browser tests register dozens of accounts from 127.0.0.1 in a few
+# seconds; the normal per-IP registration limit would stop them.
+FRONTEND_SERVER_CONFIG = {"AUTH_REGISTER_PER_IP": (100000, 3600)}
 
 
 @unittest.skipUnless(NODE, "Node.js not installed - frontend JS tests skipped")
@@ -41,7 +44,7 @@ class FrontendJavaScriptTests(unittest.TestCase):
         real Flask server on a temporary database."""
         tmp = tempfile.mkdtemp()
         db_path = os.path.join(tmp, "frontend.db")
-        live = LiveServer(db_path)
+        live = LiveServer(db_path, FRONTEND_SERVER_CONFIG)
         try:
             # PT_PYTHON / PT_DB let the JS test run the real sample-data
             # script against this temporary database.
@@ -55,7 +58,7 @@ class FrontendJavaScriptTests(unittest.TestCase):
         """Sustainability Report built from real API data (report.js)."""
         tmp = tempfile.mkdtemp()
         db_path = os.path.join(tmp, "report.db")
-        live = LiveServer(db_path)
+        live = LiveServer(db_path, FRONTEND_SERVER_CONFIG)
         try:
             self.run_script("report_js_test.js", live.base,
                             env={"PT_PYTHON": sys.executable, "PT_DB": db_path})

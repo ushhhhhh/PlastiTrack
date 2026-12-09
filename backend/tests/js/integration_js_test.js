@@ -10,6 +10,7 @@ const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
+const { jarFetch, registerAccount } = require("./session_jar");
 
 const ROOT = process.argv[2];
 const SERVER = process.argv[3];
@@ -148,12 +149,16 @@ function makePage(options) {
   const calls = [];
   let inflight = 0;
   const storage = {};
+  // Session cookie of this "browser tab" (see session_jar.js).
+  const jar = { cookie: options.user ? options.user.cookie : "" };
+  const serverFetch = jarFetch(SERVER, jar);
   const ctx = {
     document: doc,
     location: { protocol: options.protocol || "http:" },
     localStorage: {
       getItem: (k) => (k in storage ? storage[k] : null),
       setItem: (k, v) => { storage[k] = String(v); },
+      removeItem: (k) => { delete storage[k]; },
     },
     AbortController,
     setTimeout, clearTimeout, console,
@@ -161,7 +166,8 @@ function makePage(options) {
       calls.push({ url, method: (opts && opts.method) || "GET",
                    body: opts && opts.body ? JSON.parse(opts.body) : undefined });
       inflight++;
-      const p = options.fetch ? options.fetch(url, opts) : fetch(SERVER + url, opts);
+      // A test's own fetch gets the cookie-aware one to pass requests on.
+      const p = options.fetch ? options.fetch(url, opts, serverFetch) : serverFetch(url, opts);
       return p.finally(() => { inflight--; });
     },
   };
@@ -187,7 +193,12 @@ function makePage(options) {
     $("q_" + id).value = String(v);
     $("q_" + id).dispatch("input");
   }
-  function useId(raw) { $("pt-user").value = raw; $("pt-user-set").click(); }
+  function signIn(username, password) {
+    $("pt-tab-signin").click();
+    $("pt-signin-username").value = username; $("pt-signin-password").value = password;
+    $("pt-signin-form").dispatch("submit");
+  }
+  function signOut() { $("pt-signout").click(); }
   function text(id) { return $(id).textContent; }
   function originalOutputs() {
     return ["sW", "sY", "sC", "sS", "rP", "rC", "top"].map((id) => text(id))
@@ -199,13 +210,14 @@ function makePage(options) {
     }
     return out;
   }
-  return { ctx, doc, $, calls, settle, setInputs, edit, useId, text, originalOutputs, findAll };
+  return { ctx, doc, $, calls, settle, setInputs, edit, signIn, signOut, text, originalOutputs, findAll, jar, storage };
 }
 
 const DEFAULTS = { bottle: 7, bag: 5, straw: 3, cutlery: 2, box: 2, cup: 4, wrap: 6 };
 const LOWER = { bottle: 2, bag: 1, straw: 0, cutlery: 0, box: 0, cup: 1, wrap: 0 };
 let uid = 0;
 const freshId = (p) => (p || "user") + "_" + Date.now().toString(36) + (uid++);
+const account = (prefix) => registerAccount(SERVER, prefix);
 const posts = (page, url) => page.calls.filter((c) => c.method === "POST" && c.url === url);
 
 /* --------------------------------------------------------- tests --- */
@@ -228,7 +240,7 @@ test("original calculator output is identical with integration loaded", async ()
 });
 
 test("calculate never saves automatically", async () => {
-  const page = makePage({ storedId: freshId() });
+  const page = makePage({ user: await account() });
   await page.settle();
   for (let i = 0; i < 3; i++) { page.$("go").click(); await page.settle(); }
   assert.strictEqual(posts(page, "/api/history").length, 0);
@@ -266,28 +278,126 @@ test("server down: calculator works, banner shows how to start server", async ()
   assert.match(page.text("pt-save-msg"), /Start the PlastiTrack server/);
 });
 
-test("ID is trimmed + lowercased before every request; reserved ids refused", async () => {
+test("accounts: create, sign out, sign in through the forms (no ID box, no stored nickname)", async () => {
+  const page = makePage({ storedId: "old_nickname" });   // left over from before accounts
+  await page.settle();
+  assert.strictEqual(page.storage["plastitrack.userId"], undefined, "old stored nickname removed");
+  assert.strictEqual(page.ctx.PlastiIntegration.state.userId, "");
+  assert.strictEqual(page.$("pt-account-out").hidden, false);
+  assert.strictEqual(page.$("pt-account-in").hidden, true);
+  assert.match(page.text("pt-save-msg"), /Calculate your footprint first/);
+  assert.match(page.text("pt-challenge-list"), /Sign in above to join challenges/);
+  assert.match(page.text("pt-passport"), /Sign in to see your passport/);
+
+  // Create an account through the form.
+  page.$("pt-tab-register").click();
+  assert.strictEqual(page.$("pt-register-form").hidden, false);
+  assert.strictEqual(page.$("pt-signin-form").hidden, true);
+  const username = "form" + Date.now().toString(36);
+  page.$("pt-register-username").value = username;
+  page.$("pt-register-password").value = "short";
+  page.$("pt-register-form").dispatch("submit");
+  await page.settle();
+  assert.match(page.$("pt-account-msg").className, /pt-error/);
+  assert.match(page.text("pt-account-msg"), /Password: at least 8 characters/);
+  assert.strictEqual(page.ctx.PlastiIntegration.state.userId, "");
+  page.$("pt-register-password").value = "green-bottle-form-1";
+  page.$("pt-register-name").value = "Riya";
+  page.$("pt-register-form").dispatch("submit");
+  page.$("pt-register-form").dispatch("submit");          // double submit
+  await page.settle();
+  assert.strictEqual(posts(page, "/api/auth/register").length, 2, "one failed + one successful request");
+  const id = page.ctx.PlastiIntegration.state.userId;
+  assert.match(id, /^pt-[a-z0-9]{6}$/);
+  assert.match(page.text("pt-account-msg"), new RegExp("Account created. Your PlastiTrack ID is " + id));
+  assert.match(page.text("pt-account-who"), new RegExp("Signed in as Riya \\(" + username + "\\) · PlastiTrack ID " + id));
+  assert.strictEqual(page.$("pt-register-password").value, "", "password field cleared");
+  assert.strictEqual(page.$("pt-account-in").hidden, false);
+  assert.strictEqual(page.$("pt-account-out").hidden, true);
+  assert.ok(page.jar.cookie.startsWith("plastitrack_session="), "browser holds the session cookie");
+  assert.ok(!JSON.stringify(page.storage).includes(id), "nothing about the account in localStorage");
+  assert.match(page.text("pt-challenge-list"), /Join challenge/);
+  const userCalls = page.calls.filter((c) => /user_id=/.test(c.url));
+  assert.ok(userCalls.length > 0 && userCalls.every((c) => c.url.includes("user_id=" + id)));
+
+  // Sign out: personal sections are cleared straight away.
+  page.signOut();
+  await page.settle();
+  assert.strictEqual(page.ctx.PlastiIntegration.state.userId, "");
+  assert.strictEqual(page.jar.cookie, "", "server cleared the cookie");
+  assert.match(page.text("pt-account-msg"), /Signed out/);
+  assert.match(page.text("pt-passport"), /Sign in to see your passport/);
+  assert.strictEqual(page.$("pt-account-out").hidden, false);
+
+  // Wrong password, then the right one.
+  page.signIn(username, "not-the-password");
+  await page.settle();
+  assert.match(page.text("pt-account-msg"), /Incorrect username or password/);
+  assert.strictEqual(page.ctx.PlastiIntegration.state.userId, "");
+  page.signIn(username.toUpperCase(), "green-bottle-form-1");
+  await page.settle();
+  assert.strictEqual(page.ctx.PlastiIntegration.state.userId, id);
+  assert.strictEqual(page.$("pt-signin-password").value, "", "password field cleared");
+  assert.match(page.text("pt-account-msg"), /Signed in as/);
+
+  // A reloaded page finds the session through /api/auth/me.
+  const reloaded = makePage({ user: { cookie: page.jar.cookie } });
+  await reloaded.settle();
+  assert.strictEqual(reloaded.ctx.PlastiIntegration.state.userId, id);
+});
+
+test("accounts: change password from the signed-in bar", async () => {
+  const acct = await account();
+  const page = makePage({ user: acct });
+  await page.settle();
+  page.$("pt-password-current").value = "wrong-password-1";
+  page.$("pt-password-new").value = "brand-new-phrase-1";
+  page.$("pt-password-form").dispatch("submit");
+  await page.settle();
+  assert.match(page.text("pt-account-msg"), /current password is not correct/);
+  page.$("pt-password-current").value = acct.password;
+  page.$("pt-password-form").dispatch("submit");
+  await page.settle();
+  assert.match(page.text("pt-account-msg"), /Password changed\. Other devices have been signed out\./);
+  assert.strictEqual(page.$("pt-password-current").value, "");
+  assert.strictEqual(page.ctx.PlastiIntegration.state.userId, acct.id, "still signed in here");
+  // The old cookie (another device) no longer works.
+  const other = makePage({ user: acct });
+  await other.settle();
+  assert.strictEqual(other.ctx.PlastiIntegration.state.userId, "");
+});
+
+test("accounts: a claim code moves an earlier nickname into a new account", async () => {
+  const nickname = freshId("legacy");
+  const save = await fetch(SERVER + "/api/history", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: nickname, quantities: DEFAULTS }) });
+  assert.strictEqual(save.status, 201);
+  const { execFileSync } = require("child_process");
+  const out = execFileSync(process.env.PT_PYTHON, ["-m", "backend.manage", "claim-code", nickname],
+    { cwd: ROOT, env: Object.assign({}, process.env, { PLASTITRACK_DB: process.env.PT_DB }) }).toString();
+  const code = out.match(/([2-9A-Z]{5}-[2-9A-Z]{5})/)[1];
   const page = makePage();
   await page.settle();
-  const id = freshId("Mixed");
-  page.useId("  " + id.toUpperCase() + "  ");
+  page.$("pt-tab-register").click();
+  page.$("pt-register-username").value = "claim" + Date.now().toString(36);
+  page.$("pt-register-password").value = "green-bottle-claim-1";
+  page.$("pt-claim-box").open = true;
+  page.$("pt-claim-id").value = nickname;
+  page.$("pt-claim-code").value = "AAAAA-AAAAA";
+  page.$("pt-register-form").dispatch("submit");
   await page.settle();
-  assert.strictEqual(page.ctx.PlastiIntegration.state.userId, id.toLowerCase());
-  assert.strictEqual(page.$("pt-user").value, id.toLowerCase());
-  assert.match(page.text("pt-user-msg"), /lowercase/);
-  const userCalls = page.calls.filter((c) => /user_id=/.test(c.url));
-  assert.ok(userCalls.length > 0);
-  assert.ok(userCalls.every((c) => c.url.includes("user_id=" + id.toLowerCase())), JSON.stringify(userCalls));
-  page.useId("sample_demo");
-  assert.match(page.text("pt-user-msg"), /reserved/);
-  assert.strictEqual(page.ctx.PlastiIntegration.state.userId, id.toLowerCase());
-  page.useId("a b");
-  assert.match(page.$("pt-user-msg").className, /pt-error/);
+  assert.match(page.text("pt-account-msg"), /claim code is not valid/);
+  page.$("pt-claim-code").value = code;
+  page.$("pt-register-form").dispatch("submit");
+  await page.settle();
+  assert.strictEqual(page.ctx.PlastiIntegration.state.userId, nickname);
+  assert.match(page.text("pt-account-msg"), /earlier records are now in this account/);
+  assert.match(page.text("pt-history"), /1 saved week/);
 });
 
 test("explicit save: once per calculation, then history + trend update", async () => {
-  const id = freshId();
-  const page = makePage({ storedId: id });
+  const acct = await account(); const id = acct.id;
+  const page = makePage({ user: acct });
   await page.settle();
   assert.strictEqual(page.$("pt-save").disabled, true, "disabled before calculate");
   page.$("go").click();
@@ -317,7 +427,7 @@ test("explicit save: once per calculation, then history + trend update", async (
 });
 
 test("editing inputs after Calculate blocks saving until recalculated", async () => {
-  const page = makePage({ storedId: freshId() });
+  const page = makePage({ user: await account() });
   await page.settle();
   page.$("go").click(); await page.settle();
   page.edit("bottle", 1);
@@ -330,7 +440,7 @@ test("editing inputs after Calculate blocks saving until recalculated", async ()
 });
 
 test("negative and >10000 values: original display unchanged, saving blocked", async () => {
-  const page = makePage({ storedId: freshId() });
+  const page = makePage({ user: await account() });
   await page.settle();
   page.setInputs({ straw: -4, cup: 10001 });
   page.$("go").click(); await page.settle();
@@ -348,11 +458,11 @@ test("no ID: saving explains what to do", async () => {
   await page.settle();
   page.$("go").click(); await page.settle();
   assert.strictEqual(page.$("pt-save").disabled, true);
-  assert.match(page.text("pt-save-msg"), /Choose your PlastiTrack ID/);
+  assert.match(page.text("pt-save-msg"), /Sign in or create an account above to save/);
 });
 
 test("only script.js ever uses innerHTML (new sections use safe text)", async () => {
-  const page = makePage({ storedId: freshId() });
+  const page = makePage({ user: await account() });
   await page.settle();
   page.$("go").click(); await page.settle();
   page.$("pt-save").click(); await page.settle();
@@ -370,7 +480,7 @@ test("challenges: listed without ID, no buttons until ID chosen", async () => {
   const page = makePage();
   await page.settle();
   assert.match(page.text("pt-challenge-list"), /Avoid plastic water bottles for seven days/);
-  assert.match(page.text("pt-challenge-list"), /Choose an ID above to join/);
+  assert.match(page.text("pt-challenge-list"), /Sign in above to join challenges/);
   assert.strictEqual(page.findAll(page.$("pt-challenge-list"), (e) => e.tagName === "BUTTON").length, 0);
 });
 
@@ -409,8 +519,8 @@ function seedCheckins(userId, challengeId, dates) {
 }
 
 test("challenges: join -> daily check-in -> tracker, no badge after day 1", async () => {
-  const id = freshId();
-  const page = makePage({ storedId: id });
+  const acct = await account(); const id = acct.id;
+  const page = makePage({ user: acct });
   await page.settle();
   assert.strictEqual(buttonsIn(page, "pt-challenge-list", "Join challenge").length, 5);
   buttonsIn(page, "pt-challenge-list", "Join challenge")[0].click();
@@ -451,12 +561,12 @@ test("challenges: join -> daily check-in -> tracker, no badge after day 1", asyn
 });
 
 test("challenges: welcome back -> day 7 -> completed with badge", async () => {
-  const id = freshId();
+  const acct = await account(); const id = acct.id;
   await fetch(SERVER + "/api/challenges/join", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ user_id: id, challenge_id: 3 }) });
   const today = await serverToday(id);
   seedCheckins(id, 3, [-6, -5, -4, -3, -2, -1].map((k) => addDays(today, k)));
-  const page = makePage({ storedId: id });
+  const page = makePage({ user: acct });
   await page.settle();
   assert.match(page.text("pt-checkin-reminder"), /Welcome back! Your next daily check-in is ready\./);
   let list = page.text("pt-challenge-list");
@@ -477,12 +587,12 @@ test("challenges: welcome back -> day 7 -> completed with badge", async () => {
 });
 
 test("challenges: a missed day resets the streak and offers a restart", async () => {
-  const id = freshId();
+  const acct = await account(); const id = acct.id;
   await fetch(SERVER + "/api/challenges/join", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ user_id: id, challenge_id: 2 }) });
   const today = await serverToday(id);
   seedCheckins(id, 2, [-5, -4, -3].map((k) => addDays(today, k)));     // then 2 days missed
-  const page = makePage({ storedId: id });
+  const page = makePage({ user: acct });
   await page.settle();
   let list = page.text("pt-challenge-list");
   assert.match(list, /You missed a day, so your streak has reset\./);
@@ -495,10 +605,10 @@ test("challenges: a missed day resets the streak and offers a restart", async ()
 });
 
 test("challenges: server conflict message is shown, not swallowed", async () => {
-  const id = freshId();
+  const acct = await account(); const id = acct.id;
   await fetch(SERVER + "/api/challenges/join", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ user_id: id, challenge_id: 2 }) });
-  const page = makePage({ storedId: id });
+  const page = makePage({ user: acct });
   await page.settle();
   // Check in from "another tab" first, then click the stale button here.
   await fetch(SERVER + "/api/challenges/checkin", { method: "POST", headers: { "Content-Type": "application/json" },
@@ -510,15 +620,15 @@ test("challenges: server conflict message is shown, not swallowed", async () => 
 });
 
 test("passport: new user gets a friendly message, not an error", async () => {
-  const page = makePage({ storedId: freshId() });
+  const page = makePage({ user: await account() });
   await page.settle();
   assert.match(page.text("pt-passport"), /No passport yet/);
   assert.doesNotMatch(page.text("pt-passport"), /unavailable/);
 });
 
 test("passport: measured and self-reported sections, estimate explained", async () => {
-  const id = freshId();
-  const page = makePage({ storedId: id });
+  const acct = await account(); const id = acct.id;
+  const page = makePage({ user: acct });
   await page.settle();
   page.$("go").click(); await page.settle();
   page.$("pt-save").click(); await page.settle();
@@ -544,18 +654,39 @@ test("passport: measured and self-reported sections, estimate explained", async 
   assert.match(page.text("pt-badges"), /Measured/);
 });
 
-test("switching ID never shows the previous user's data", async () => {
-  const a = freshId("alpha"), b = freshId("beta");
-  const page = makePage({ storedId: a });
+test("accounts: claim fields in a closed claim box are ignored", async () => {
+  const page = makePage();
+  await page.settle();
+  page.$("pt-tab-register").click();
+  page.$("pt-register-username").value = "closed" + Date.now().toString(36);
+  page.$("pt-register-password").value = "green-bottle-closed-1";
+  page.$("pt-claim-box").open = true;
+  page.$("pt-claim-id").value = "someone_else";
+  page.$("pt-claim-code").value = "AAAAA-AAAAA";
+  page.$("pt-claim-box").open = false;              // student changed their mind
+  page.$("pt-register-form").dispatch("submit");
+  await page.settle();
+  const body = posts(page, "/api/auth/register")[0].body;
+  assert.strictEqual(body.claim_id, undefined);
+  assert.strictEqual(body.claim_code, undefined);
+  assert.match(page.ctx.PlastiIntegration.state.userId, /^pt-/);
+  assert.match(page.text("pt-account-msg"), /Account created/);
+});
+
+test("signing out and in as another student never shows the previous student's data", async () => {
+  const a = await account("alpha"), b = await account("beta");
+  const page = makePage({ user: a });
   await page.settle();
   page.$("go").click(); await page.settle();
   page.$("pt-save").click(); await page.settle();
   assert.match(page.text("pt-history"), /1 saved week/);
-  page.useId(b);
-  await page.settle();
-  assert.match(page.text("pt-history"), /No saved weeks yet for "beta_/);
+  page.signOut(); await page.settle();
+  assert.match(page.text("pt-history"), /Sign in to see your saved weeks/);
+  page.signIn(b.username, b.password); await page.settle();
+  assert.strictEqual(page.ctx.PlastiIntegration.state.userId, b.id);
+  assert.match(page.text("pt-history"), /No saved weeks yet/);
   assert.match(page.text("pt-passport"), /No passport yet/);
-  assert.doesNotMatch(page.text("pt-passport"), new RegExp(a));
+  assert.doesNotMatch(page.text("pt-passport"), new RegExp(a.id));
 });
 
 /* -------------------------------------------- stage 7: campus --- */
@@ -567,9 +698,9 @@ async function api(method, url, body) {
 }
 
 test("campus: register team, join it, appear on leaderboard after 2 saves", async () => {
-  const id = freshId();
+  const acct = await account(); const id = acct.id;
   const team = "Team " + freshId("t");
-  const page = makePage({ storedId: id });
+  const page = makePage({ user: acct });
   await page.settle();
   assert.match(page.text("pt-team-status"), /not in a team yet/);
   page.$("pt-team-name").value = "  " + team + "  ";
@@ -597,7 +728,7 @@ test("campus: register team, join it, appear on leaderboard after 2 saves", asyn
 });
 
 test("campus: duplicate team and reserved [SAMPLE] names give clear messages", async () => {
-  const page = makePage({ storedId: freshId() });
+  const page = makePage({ user: await account() });
   await page.settle();
   const team = "Dup " + freshId("d");
   page.$("pt-team-name").value = team; page.$("pt-team-create").click(); await page.settle();
@@ -614,14 +745,14 @@ test("campus: join without ID or team selection explains what to do", async () =
   const page = makePage();
   await page.settle();
   assert.strictEqual(page.$("pt-team-join").disabled, true);
-  assert.match(page.text("pt-team-status"), /Choose an ID/);
+  assert.match(page.text("pt-team-status"), /Sign in above to join a team/);
 });
 
 test("XSS: a team name with HTML is shown as plain text everywhere", async () => {
   const evil = '<img src=x onerror="alert(1)"> ' + freshId("x");
-  const owner = freshId();
+  const ownerAcct = await account();
   await api("POST", "/api/campus/teams", { name: evil });
-  const page = makePage({ storedId: owner });
+  const page = makePage({ user: ownerAcct });
   await page.settle();
   const option = page.$("pt-team-select").options.find((o) => o.textContent.includes("<img"));
   assert.ok(option, "name shown literally in dropdown");
@@ -638,7 +769,7 @@ test("XSS: a team name with HTML is shown as plain text everywhere", async () =>
 test("sample data: hidden by default, labelled when shown, never joinable", async () => {
   // Create sample data exactly like the seed script does (sample-only path).
   const { execFileSync } = require("child_process");
-  const page = makePage({ storedId: freshId() });
+  const page = makePage({ user: await account() });
   await page.settle();
   assert.strictEqual(page.$("pt-show-sample").checked, false);
   const initial = page.calls.filter((c) => /campus\/(summary|leaderboard)/.test(c.url));

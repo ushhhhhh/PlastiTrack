@@ -338,6 +338,49 @@ html.pt-views .pt-idbar{padding:18px 24px}
 html.pt-views .pt-idbar .pt-status{margin:0 0 10px}
 html.pt-views .pt-idbar .pt-field{margin:0}
 html.pt-views .pt-idbar .note{margin:8px 0 0;font-size:.82rem}
+/* Account: sign in / create account / signed-in bar */
+.pt-idbar [hidden]{display:none !important}
+.pt-tabs{display:inline-flex;gap:4px;padding:4px;margin:0 0 12px;border:1px solid var(--ph-line);border-radius:999px;background:rgba(255,255,255,.02)}
+html.pt-views .pt-tab{
+  width:auto;margin:0;padding:7px 16px;border-radius:999px;border:0;background:transparent;box-shadow:none;
+  color:var(--ph-mu);font-size:.86rem;font-weight:650
+}
+html.pt-views .pt-tab:hover{transform:none;filter:none;color:var(--ph-ink)}
+html.pt-views .pt-tab.pt-tab-on{background:rgba(141,187,156,.14);color:var(--ph-accent-strong)}
+.pt-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 14px;align-items:start}
+.pt-form .pt-details,.pt-form .note{grid-column:1 / -1}
+.pt-form > .pt-btn{grid-column:1 / -1;justify-self:start}
+/* Sign in has no hints: keep the button on the same line as the fields */
+#pt-signin-form{grid-template-columns:repeat(auto-fit,minmax(200px,1fr)) auto;align-items:end}
+#pt-signin-form > .pt-btn{grid-column:auto}
+@media (max-width:560px){
+  #pt-signin-form{grid-template-columns:1fr}
+}
+.pt-form-row{display:flex;flex-direction:column;gap:6px;min-width:0}
+html.pt-views .pt-form-row label{font-weight:600;color:var(--ph-ink);font-size:.9rem}
+.pt-optional{font-weight:400;color:var(--ph-mu)}
+.pt-hint{color:var(--ph-mu);font-size:.76rem;line-height:1.35}
+.pt-card input[type=password]{
+  padding:12px 14px;border-radius:12px;font-size:1rem;font-family:inherit;width:100%;min-width:0
+}
+.pt-form input[type=text]{width:100%;min-width:0}
+html.pt-views .pt-card input[type=password]{
+  background:var(--ph-field);color:var(--ph-ink);border:1px solid var(--ph-line-strong);
+  box-shadow:inset 0 1px 2px rgba(0,0,0,.35);font-weight:600;transition:border-color .2s ease, box-shadow .2s ease
+}
+html.pt-views .pt-card input[type=password]:focus{
+  outline:none;border-color:var(--ph-accent);box-shadow:0 0 0 3px rgba(141,187,156,.18), inset 0 1px 2px rgba(0,0,0,.35)
+}
+.pt-details{border:1px solid var(--ph-line);border-radius:12px;padding:10px 14px;background:rgba(255,255,255,.015)}
+.pt-details > summary{cursor:pointer;color:var(--ph-accent-strong);font-weight:600;font-size:.88rem}
+.pt-details[open] > summary{margin-bottom:10px}
+.pt-details > .pt-form-row + .pt-form-row{margin-top:10px}
+.pt-details .note{margin:0 0 10px}
+.pt-account-in{display:flex;flex-wrap:wrap;align-items:center;gap:10px 16px}
+.pt-account-who{margin:0;flex:1 1 260px;color:var(--ph-ink)}
+.pt-account-who b{color:var(--ph-accent-strong)}
+.pt-account-who code{font-family:ui-monospace,Consolas,monospace;font-size:.9em;padding:2px 6px;border-radius:6px;background:rgba(141,187,156,.1);color:var(--ph-accent-strong)}
+.pt-account-in > .pt-details{flex:1 1 100%}
 
 /* =====================================================================
    6. FEATURE PAGES

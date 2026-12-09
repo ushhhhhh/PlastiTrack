@@ -178,6 +178,25 @@
     getComparison: function (userId) {
       return request("GET", "/api/history/comparison" + qs({ user_id: userId }));
     },
+    /* Student accounts. The session is an HttpOnly cookie that the browser
+       sends automatically (same origin); JavaScript never sees it. */
+    me: function () {
+      return request("GET", "/api/auth/me");
+    },
+    register: function (details) {
+      return request("POST", "/api/auth/register", details);
+    },
+    login: function (username, password) {
+      return request("POST", "/api/auth/login",
+                     { username: username, password: password });
+    },
+    logout: function () {
+      return request("POST", "/api/auth/logout", {});
+    },
+    changePassword: function (currentPassword, newPassword) {
+      return request("POST", "/api/auth/password",
+                     { current_password: currentPassword, new_password: newPassword });
+    },
     getChallenges: function (userId) {
       return request("GET", "/api/challenges" + qs({ user_id: userId }));
     },

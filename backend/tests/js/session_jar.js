@@ -1,0 +1,55 @@
+// Test helpers for student accounts (used by the fake-page harnesses).
+//
+// Node's fetch has no cookie store, but a real browser keeps the
+// HttpOnly session cookie for the page. jarFetch() gives each fake page
+// its own one-cookie jar, so the page's own requests behave like a browser
+// tab: the cookie set by /api/auth/login or /register is sent back with
+// every later request, and cleared when the server clears it.
+"use strict";
+const assert = require("assert");
+
+const COOKIE = "plastitrack_session";
+
+function updateJar(jar, response) {
+  const list = typeof response.headers.getSetCookie === "function"
+    ? response.headers.getSetCookie() : [];
+  for (const header of list) {
+    const pair = header.split(";")[0];
+    if (!pair.startsWith(COOKIE + "=")) continue;
+    const cleared = /max-age=0/i.test(header) || /expires=thu, 01 jan 1970/i.test(header) ||
+                    pair === COOKIE + "=";
+    jar.cookie = cleared ? "" : pair;
+  }
+}
+
+/* fetch(url, opts) that sends and stores the session cookie in `jar`. */
+function jarFetch(base, jar) {
+  return (url, opts) => {
+    const options = Object.assign({}, opts || {});
+    options.headers = Object.assign({}, (opts && opts.headers) || {});
+    if (jar.cookie) options.headers.Cookie = jar.cookie;
+    return fetch(base + url, options).then((response) => { updateJar(jar, response); return response; });
+  };
+}
+
+let counter = 0;
+
+/* Register a fresh student account through the real API.
+   Returns {id (PlastiTrack ID), username, password, cookie}. */
+async function registerAccount(server, prefix) {
+  counter += 1;
+  const username = (prefix || "st") + Date.now().toString(36) + counter;
+  const password = "green-bottle-" + counter + "-pass";
+  const response = await fetch(server + "/api/auth/register", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+  });
+  const body = await response.json();
+  assert.strictEqual(response.status, 201, JSON.stringify(body));
+  const jar = { cookie: "" };
+  updateJar(jar, response);
+  assert.ok(jar.cookie, "session cookie set on registration");
+  return { id: body.user.plastitrack_id, username, password, cookie: jar.cookie };
+}
+
+module.exports = { COOKIE, jarFetch, registerAccount };

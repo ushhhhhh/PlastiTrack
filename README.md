@@ -29,7 +29,7 @@ Honest by design:
 - No artificial intelligence is used: all calculations and recommendations are rule-based.
 
 ### Pages
-The website is one page with seven views, switched by `nav.js` through the address (`#home`, `#calculator` …). One page means your calculation and PlastiTrack ID are shared by every view. Browser Back/Forward and bookmarks work. If `nav.js` fails to load, all views are simply shown one after another.
+The website is one page with seven views, switched by `nav.js` through the address (`#home`, `#calculator` …). One page means your calculation and your signed-in account are shared by every view. Browser Back/Forward and bookmarks work. If `nav.js` fails to load, all views are simply shown one after another.
 
 | Page | Address | Contents |
 |---|---|---|
@@ -41,7 +41,7 @@ The website is one page with seven views, switched by `nav.js` through the addre
 | Campus Community | `#campus` | Signature feature: teams, campus summary and leaderboard |
 | Sustainability Report | `#report` | Download the PDF report |
 
-On every page except Home, a bar at the top shows your PlastiTrack ID and whether the server is connected.
+On every page except Home, a bar at the top shows whether the server is connected and lets you sign in, create an account, sign out or change your password.
 
 ### Navigation
 A slim sticky header shows the PlastiTrack logo and a **☰ Menu** button in the top-right corner. The button opens a slide-out panel listing the seven pages, each with an icon and a short description. The current page is highlighted.
@@ -91,7 +91,7 @@ The original header and the calculator markup (sections 1–3) are kept unchange
 ### Features connected to the backend
 | Feature | What you can do |
 |---|---|
-| **Save this week** (Calculator) and **My Dashboard** | Choose a PlastiTrack ID and save the footprint you just calculated, using the explicit **Save** button (Calculate never saves by itself). See whether your plastic use is going up or down, and list your saved weeks. |
+| **Save this week** (Calculator) and **My Dashboard** | Sign in and save the footprint you just calculated to your account, using the explicit **Save** button (Calculate never saves by itself). See whether your plastic use is going up or down, and list your saved weeks. |
 | **Eco Challenges** | Join a challenge, then check in once a day for seven days in a row (self-reported). A missed day resets the streak; after Day 7 the challenge is completed and earns its badge. Badges are labelled *Self-reported* or *Measured*. |
 | **Plastic Impact Passport** | Your saved records, latest eco score, completed challenges, change since your first save, and the cumulative estimate with its method explained. |
 | **Campus Community** | Register a team, join it (one team per student), and see campus totals and the leaderboard. Sample data is hidden unless you tick **Show sample data**, and every sample row is tagged "Sample". |
@@ -142,6 +142,18 @@ The recommendations come from a **rule-based** engine over a fixed dataset. No m
 - **Measured:** footprint calculations the user saves. Only these can show a plastic reduction.
 - **Self-reported:** challenge completions. They earn badges but **never** add plastic savings to the footprint, passport or leaderboard.
 
+### Student accounts (Phase 1)
+
+- **Every student registers their own account** (username + password) and gets a unique, generated **PlastiTrack ID** such as `pt-7k3m9q`. The username is what you sign in with; the PlastiTrack ID is what your records are stored under.
+- **Usernames:** 3–30 letters, digits, `_`, `-` or `.`; not case-sensitive (`Riya` and `riya` are the same account); `sample_` is reserved.
+- **Passwords:** 8–128 characters, not the username, not a very common password. Stored only as a **scrypt hash** (Werkzeug, part of Flask); never logged or returned.
+- **Sessions:** a signed cookie (`plastitrack_session`) that JavaScript cannot read (HttpOnly), is not sent with cross-site POSTs (SameSite=Lax) and expires after 14 days. **Sign out signs you out everywhere**: every older copy of the cookie stops working. Changing your password signs out your other devices.
+- **Rate limits** (stored in SQLite, so they survive restarts): 5 failed sign-ins per username and 20 per network address in 15 minutes; 10 new accounts per network address per hour; 5 wrong claim codes per PlastiTrack ID in 15 minutes. "Incorrect username or password" never reveals which one was wrong.
+- **Cross-site protection:** state-changing `/api` requests sent from another website's page are refused (Origin check), in addition to SameSite cookies.
+- **Students who used PlastiTrack before accounts** (nicknames such as `riya_22`) keep their records. The coordinator runs `python -m backend.manage claim-code riya_22` and hands the printed one-time code to that student, who enters it under "I already used PlastiTrack…" when creating an account. Nobody can take over a nickname just by knowing it. Codes are stored hashed, work once and expire (14 days by default).
+- **Forgotten password:** the coordinator runs `python -m backend.manage reset-password <username>`; a temporary password is printed and the student is signed out everywhere.
+- **Phase 1 scope:** accounts and sign-in are complete, and the page uses the signed-in student's PlastiTrack ID. The data endpoints are tied to the signed-in student in **Phase 2**; until then they still accept a `user_id` (see *Limitations*).
+
 ### Daily challenge streaks
 
 - Joining starts a seven-day journey. Each day the user makes **one** check-in ("Check in for today").
@@ -183,22 +195,27 @@ PlastiTrack/
 ├── README.md
 ├── .gitignore
 ├── database/
-│   └── plastitrack.db                 ← created automatically (not committed)
+│   ├── plastitrack.db                 ← created automatically (not committed)
+│   ├── .secret_key                    ← session signing key for local use (not committed)
+│   └── backups/                       ← copies made before each database upgrade (not committed)
 └── backend/
-    ├── app.py                 Flask app, error handling, serves the frontend
+    ├── app.py                 Flask app, sessions, cross-site check, error handling, serves the frontend
     ├── database.py            SQLite schema, auto table creation, challenge catalogue
+    ├── migrations.py          numbered database upgrades (PRAGMA user_version) with backup
+    ├── manage.py              admin commands: legacy claim codes, password reset
     ├── models.py              data-access helpers (SQL for users and footprints)
     ├── calculations.py        dataset + formulas ported from script.js
-    ├── errors.py              error types → HTTP 400 / 404 / 409
+    ├── errors.py              error types → HTTP 400 / 401 / 403 / 404 / 409 / 429
     ├── seed_sample_data.py    optional, clearly labelled sample data
     ├── requirements.txt
     ├── routes/                one Flask blueprint per feature
-    │   ├── footprint.py   history.py   challenges.py   passport.py   campus.py
+    │   ├── footprint.py   history.py   challenges.py   passport.py   campus.py   auth.py
     ├── services/              business logic
     │   ├── footprint_service.py   challenge_service.py
     │   ├── passport_service.py    campus_service.py
+    │   ├── auth_service.py        accounts, passwords, sessions, rate limits, claims
     └── tests/
-        ├── test_calculations.py   test_api.py   test_http.py   test_frontend_js.py
+        ├── test_calculations.py   test_api.py   test_auth.py   test_http.py   test_frontend_js.py
         ├── js_reference.js        runs the original script.js for comparison
         └── js/                    Node tests for api.js and integration.js
 ```
@@ -263,6 +280,18 @@ python -m venv .venv
 
 The database file `database\plastitrack.db` and all its tables are created automatically on first start. To use a different file, set `$env:PLASTITRACK_DB = "C:\path\to\file.db"` before starting.
 
+**Database upgrades** run automatically on start-up. Each one is numbered (SQLite `PRAGMA user_version`), runs once, inside one transaction, and only adds tables or columns. If the database already holds data, a full copy is saved first in `database\backups\`.
+
+**Session secret key.** Session cookies are signed with a secret key. For local use one is generated automatically and kept in `database\.secret_key` (not committed to git). When deploying, set `$env:PLASTITRACK_SECRET_KEY` to a random value of at least 32 characters, and `$env:PLASTITRACK_SECURE_COOKIES = "1"` when the site is served over HTTPS.
+
+**Admin commands** (run on the server computer):
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.manage legacy-list                 # nicknames without an account
+.\.venv\Scripts\python.exe -m backend.manage claim-code riya_22          # one-time claim code (shown once)
+.\.venv\Scripts\python.exe -m backend.manage reset-password <username>   # temporary password
+```
+
 ### Optional: sample data for testing the campus features
 ```powershell
 .\.venv\Scripts\python.exe -m backend.seed_sample_data            # add
@@ -287,13 +316,18 @@ All endpoints return JSON. Request bodies must be JSON with the header `Content-
 - Ids are **case-sensitive**: `Riya_22` and `riya_22` are different users.
 - The `sample_` prefix is reserved for sample data.
 - A user is created automatically the first time they save a footprint or join something.
-- There is no login yet (see *Limitations*).
+- Student accounts exist (see *Student accounts*), but in Phase 1 these data endpoints still take `user_id` from the request; Phase 2 ties them to the signed-in student.
 
 **Item ids.** The quantity keys are `bottle`, `bag`, `straw`, `cutlery`, `box`, `cup` and `wrap`.
 
 | Method | Endpoint | Purpose |
 |---|---|---|
 | GET | `/api/health` | Server and database status |
+| POST | `/api/auth/register` | Create an account (`username`, `password`, optional `display_name`; optional `claim_id` + `claim_code` to take over an earlier nickname). 201 and signed in |
+| POST | `/api/auth/login` | Sign in (`username`, `password`). 401 wrong details, 429 too many attempts |
+| POST | `/api/auth/logout` | Sign out everywhere |
+| GET | `/api/auth/me` | Who is signed in (always 200: `{"authenticated": …, "user": …}`) |
+| POST | `/api/auth/password` | Change password (`current_password`, `new_password`); needs sign-in |
 | GET | `/api/items` | The plastic dataset (weights, alternatives, tips) |
 | POST | `/api/calculate` | Calculate a footprint (not saved) |
 | POST | `/api/history` | Calculate **and save** a footprint |
@@ -411,6 +445,9 @@ The passport also shows `annualised_reduction_kg_if_sustained`. This is a yearly
 | `challenge_checkins` | `user_id` → users, `challenge_id` → challenges, `checkin_date` (YYYY-MM-DD, server calendar day), `streak_day` (1–7), `journey` (1st, 2nd… attempt), `created_at`. **UNIQUE (user_id, challenge_id, checkin_date)**: one check-in per day, enforced by SQLite. Rows are kept when a streak breaks. |
 | `teams` | `id` PK, `name` (unique, case-insensitive), `description`, `is_sample`, `created_at` |
 | `team_members` | `user_id` PK → users (one team per user), `team_id` → teams, `joined_at` |
+| `accounts` | `user_id` PK → users (the PlastiTrack ID), `username` (unique, case-insensitive), `password_hash` (scrypt), `session_version`, `created_at`, `last_login_at`, `password_changed_at` |
+| `legacy_claims` | `user_id` PK → users, `code_hash`, `created_at`, `expires_at`, `used_at` (one-time codes for earlier nicknames) |
+| `auth_attempts` | `scope` (e.g. failed sign-ins for one username), `attempted_at` (rate limiting; entries older than a day are deleted) |
 
 Badges are not stored. They are calculated from the tables above every time, so they can never get out of sync.
 
@@ -424,13 +461,14 @@ Badges are not stored. They are calculated from the tables above every time, so 
 
 (`.\.venv\Scripts\python.exe -m pytest backend/tests` also works if pytest is installed.)
 
-There are 95 Python tests in four files:
+There are 129 Python tests in five files:
 - `test_calculations.py` checks the formulas.
 - `test_api.py` uses the Flask test client. Its daily-streak tests use a simulated server clock to cover check-ins day by day, same-day duplicates, missed-day resets, badges only after 7 consecutive days, no duplicate badges, independent users, and no effect on measured data or the campus ranking.
+- `test_auth.py` covers student accounts: registration rules, hashed passwords, sign-in and sign-out, rate limits, session cookie flags, stolen/tampered/expired cookies, password changes, cross-site requests, legacy claim codes, the admin commands, database migrations (with backup and rollback) and the secret key.
 - `test_http.py` starts a real multi-threaded HTTP server on a free port, so it can test concurrent requests and server restarts.
 - `test_frontend_js.py` runs the Node.js frontend tests:
   - `js/api_js_test.js` has 14 checks of the API helper.
-  - `js/integration_js_test.js` has 24 end-to-end checks. It loads the real `script.js`, `api.js` and `integration.js` into one page and talks to a real Flask server. It proves the original calculator's output is identical with the integration loaded, that saving is explicit and happens once per calculation, that sample data is hidden by default, and that team names containing HTML are shown as plain text.
+  - `js/integration_js_test.js` has 26 end-to-end checks, including creating an account, signing out and in through the forms, changing a password and claiming an earlier nickname. It loads the real `script.js`, `api.js` and `integration.js` into one page and talks to a real Flask server. It proves the original calculator's output is identical with the integration loaded, that saving is explicit and happens once per calculation, that sample data is hidden by default, and that team names containing HTML are shown as plain text.
 
   - `js/report_js_test.js` has 11 checks of the Sustainability Report against a real Flask server:
     - every figure matches the API;
@@ -440,7 +478,7 @@ There are 95 Python tests in four files:
     - HTML in team names prints as plain text;
     - the report contains no buttons or forms;
     - report-only printing is switched off again after printing.
-  - `js/nav_js_test.js` has 10 checks of the page navigation and the Home page:
+  - `js/nav_js_test.js` has 12 checks of the page navigation and the Home page:
     - exactly one view is shown, and Back, skip link and unknown addresses behave correctly;
     - the seven pages appear in order;
     - every existing feature sits in the right page and all original ids are kept;
@@ -476,19 +514,17 @@ The tests use temporary database files and never touch `database\plastitrack.db`
 - **Missing database:** the database file, its folder and all tables are recreated on start-up if they are missing. `/api/health` returns 503 if tables disappear while the server is running.
 
 ## Limitations
-- **No authentication. This backend is NOT secure for real users.** A `user_id` is an identifier, not a password or login. Anyone who can reach the server and knows or guesses an id can read that user's history and passport, or add records, challenge completions and team membership in their name. The leaderboard can be influenced the same way. This is acceptable only for a local prototype on your own laptop (the server listens on `127.0.0.1`). A real login system is required before multiple students use it over a network.
-- No rate limiting, and no protection against someone creating many fake users or teams.
+- **Phase 1 only: personal data is not yet private.** Accounts, passwords and sessions are in place, but the data endpoints (history, challenges, passport, campus join) still accept a `user_id` in the request. Until Phase 2 ties them to the signed-in student, anyone who can reach the server and knows a PlastiTrack ID can read or add to that student's records. Keep the server on `127.0.0.1` (the default) until Phase 2 is done.
+- Team creation and joining are not yet tied to accounts (Phase 3).
 - User ids are case-sensitive. The frontend integration should normalise them (for example, lowercase) before sending.
 - The backend rejects quantities above 10 000 per item per week. The original frontend does not limit this, so the integration step should validate the same way or show the backend's error message.
 - The API must be called from the same origin: open the page at `http://127.0.0.1:5000/`, not by double-clicking `index.html`. CORS is not enabled. When opened from disk, the calculator still works and the status bar shows how to start the server.
 - Normal printing (Ctrl+P) prints the page you are viewing, without the navigation. Before the pages existed, it printed the whole site at once. The Sustainability Report is unaffected.
-- The browser remembers your PlastiTrack ID in `localStorage` for convenience. On a shared computer, anyone using the same browser will see it.
-- For a brand-new ID, the browser console shows one "404 (NOT FOUND)" line for `/api/passport`. This is the backend's normal "no data yet" answer, and the page shows a friendly message instead.
+- On a shared computer, sign out when you finish: the session lasts 14 days otherwise.
 - There is no way yet to leave or switch teams, or to delete a saved week.
 - The Sustainability Report is created by your browser's print window ("Save as PDF"). The server does not create PDF files itself, so the exact look can differ slightly between browsers. It was tested in Chrome and Edge.
-- Anyone who knows a PlastiTrack ID can create that ID's report, because there is no login.
+- The report is created for the signed-in student; until Phase 2 the API behind it still accepts any `user_id`.
 - All data is **self-entered**. Weekly quantities are not verified, so even "measured" footprints are estimates from what users report.
 - Item weights and the 3.0 CO₂e factor are approximate project assumptions.
 - One team per user; there is no endpoint yet for leaving or switching teams.
-- Challenge durations (7 days) are informational; the backend does not stop early completion.
 - The Flask development server is meant for local use only.

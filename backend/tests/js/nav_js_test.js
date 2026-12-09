@@ -126,7 +126,8 @@ test("existing features live in the right views (all original ids kept)", () => 
     ids.forEach((id) => assert.ok(html.includes('id="' + id + '"'), id + " in " + view));
   }
   const idbar = HTML.slice(HTML.indexOf('id="pt-idbar"'), HTML.indexOf('id="pt-view-calculator"'));
-  ["pt-server", "pt-user", "pt-user-set", "pt-user-msg"].forEach((id) => assert.ok(idbar.includes('id="' + id + '"'), id));
+  ["pt-server", "pt-checkin-reminder", "pt-account-in", "pt-account-out", "pt-signin-form",
+   "pt-register-form", "pt-signout", "pt-password-form", "pt-account-msg"].forEach((id) => assert.ok(idbar.includes('id="' + id + '"'), id));
   assert.ok(HTML.indexOf('id="pt-report"') > HTML.indexOf("</main>"), "print container stays outside the views");
   // Every id is unique.
   const ids = [...HTML.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]);

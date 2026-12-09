@@ -41,7 +41,7 @@
   <a id="pt-nav-passport" href="#passport"><svg class="pt-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2.5"/><circle cx="12" cy="10" r="3"/><path d="M9 16h6"/></svg><span class="pt-nav-text"><span class="pt-nav-label">Impact Passport</span><span class="pt-nav-sub">Your personal record</span></span></a>
   <a id="pt-nav-campus" href="#campus"><svg class="pt-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M15.5 14.2c3 .2 5.5 2.6 5.5 5.8"/></svg><span class="pt-nav-text"><span class="pt-nav-label">Campus Community</span><span class="pt-nav-sub">Teams and leaderboard</span></span></a>
   <a id="pt-nav-report" href="#report"><svg class="pt-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 11v6M9.5 14.5L12 17l2.5-2.5"/></svg><span class="pt-nav-text"><span class="pt-nav-label">Sustainability Report</span><span class="pt-nav-sub">Download as PDF</span></span></a>
-  <p class="pt-nav-foot">Rule-based calculations · No AI · Your ID is a nickname, not a login</p>
+  <p class="pt-nav-foot">Rule-based calculations · No AI · Individual student accounts</p>
 </nav>
 
 <main id="pt-main" tabindex="-1">
@@ -208,24 +208,86 @@
 
 <section class="ph-section ph-closing" aria-labelledby="ph-numbers-title">
   <p class="ph-label" id="ph-numbers-title">About the numbers</p>
-  <p class="ph-text">Footprint figures are calculated from the quantities you enter. CO₂e is an estimate based on an assumed 3.0 kg per kg of plastic. Suggestions are rule-based, not AI-generated, and show potential savings only. Challenges are self-reported. Your PlastiTrack ID is a nickname, not a login.</p>
+  <p class="ph-text">Footprint figures are calculated from the quantities you enter. CO₂e is an estimate based on an assumed 3.0 kg per kg of plastic. Suggestions are rule-based, not AI-generated, and show potential savings only. Challenges are self-reported. Each student signs in to their own account and has their own PlastiTrack ID.</p>
 </section>
 
 </div>
 
-<!-- ============ PlastiTrack ID + server status (all views except Home) ============ -->
-<section id="pt-idbar" class="card pt-card pt-idbar" aria-label="Your PlastiTrack ID">
+<!-- ============ Account + server status (all views except Home) ============ -->
+<section id="pt-idbar" class="card pt-card pt-idbar" aria-label="Your PlastiTrack account">
   <p id="pt-server" class="pt-status" role="status" aria-live="polite">Checking connection to the PlastiTrack server…</p>
   <p id="pt-checkin-reminder" class="pt-reminder" role="status" aria-live="polite" hidden></p>
-  <div class="pt-field">
-    <label for="pt-user">Your PlastiTrack ID</label>
-    <div class="pt-inline">
-      <input type="text" id="pt-user" maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="e.g. green_panda_7">
-      <button type="button" id="pt-user-set" class="pt-btn">Use this ID</button>
+
+  <div id="pt-account-in" class="pt-account-in" hidden>
+    <p id="pt-account-who" class="pt-account-who"></p>
+    <div class="pt-account-actions">
+      <button type="button" id="pt-signout" class="pt-btn pt-btn-quiet">Sign out</button>
     </div>
-    <p id="pt-user-msg" class="pt-msg" role="status" aria-live="polite"></p>
-    <p class="note">Your ID is a nickname, not a login or password. Anyone who knows it can see or add to its records, so don't use your real name or roll number.</p>
+    <details id="pt-password-box" class="pt-details">
+      <summary>Change password</summary>
+      <form id="pt-password-form" class="pt-form" novalidate>
+        <div class="pt-form-row">
+          <label for="pt-password-current">Current password</label>
+          <input type="password" id="pt-password-current" autocomplete="current-password" maxlength="128">
+        </div>
+        <div class="pt-form-row">
+          <label for="pt-password-new">New password</label>
+          <input type="password" id="pt-password-new" autocomplete="new-password" maxlength="128" aria-describedby="pt-password-hint">
+          <small id="pt-password-hint" class="pt-hint">At least 8 characters. Other devices will be signed out.</small>
+        </div>
+        <button type="submit" id="pt-password-btn" class="pt-btn">Change password</button>
+      </form>
+    </details>
   </div>
+
+  <div id="pt-account-out" class="pt-account-out">
+    <div class="pt-tabs" role="group" aria-label="Account">
+      <button type="button" id="pt-tab-signin" class="pt-tab" aria-pressed="true">Sign in</button>
+      <button type="button" id="pt-tab-register" class="pt-tab" aria-pressed="false">Create account</button>
+    </div>
+    <form id="pt-signin-form" class="pt-form" novalidate>
+      <div class="pt-form-row">
+        <label for="pt-signin-username">Username</label>
+        <input type="text" id="pt-signin-username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="30">
+      </div>
+      <div class="pt-form-row">
+        <label for="pt-signin-password">Password</label>
+        <input type="password" id="pt-signin-password" autocomplete="current-password" maxlength="128">
+      </div>
+      <button type="submit" id="pt-signin-btn" class="pt-btn">Sign in</button>
+    </form>
+    <form id="pt-register-form" class="pt-form" novalidate hidden>
+      <div class="pt-form-row">
+        <label for="pt-register-username">Username</label>
+        <input type="text" id="pt-register-username" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="30" aria-describedby="pt-register-username-hint">
+        <small id="pt-register-username-hint" class="pt-hint">3–30 letters, digits, _ - or . Avoid your real name or roll number.</small>
+      </div>
+      <div class="pt-form-row">
+        <label for="pt-register-name">Display name <span class="pt-optional">(optional)</span></label>
+        <input type="text" id="pt-register-name" autocomplete="nickname" maxlength="80">
+      </div>
+      <div class="pt-form-row">
+        <label for="pt-register-password">Password</label>
+        <input type="password" id="pt-register-password" autocomplete="new-password" maxlength="128" aria-describedby="pt-register-password-hint">
+        <small id="pt-register-password-hint" class="pt-hint">At least 8 characters. Don't reuse a password from another site.</small>
+      </div>
+      <details id="pt-claim-box" class="pt-details">
+        <summary>I already used PlastiTrack with an ID before accounts existed</summary>
+        <p class="note">Ask your project coordinator for a one-time claim code. It moves your earlier records into this new account.</p>
+        <div class="pt-form-row">
+          <label for="pt-claim-id">Earlier PlastiTrack ID</label>
+          <input type="text" id="pt-claim-id" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="40">
+        </div>
+        <div class="pt-form-row">
+          <label for="pt-claim-code">Claim code</label>
+          <input type="text" id="pt-claim-code" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="20" placeholder="XXXXX-XXXXX">
+        </div>
+      </details>
+      <button type="submit" id="pt-register-btn" class="pt-btn">Create account</button>
+    </form>
+  </div>
+  <p id="pt-account-msg" class="pt-msg" role="status" aria-live="polite"></p>
+  <p class="note">Your account keeps your footprints, challenges and passport under your own PlastiTrack ID. Passwords are stored only as a secure hash.</p>
 </section>
 
 <!-- ========================= FOOTPRINT CALCULATOR ========================= -->

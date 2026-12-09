@@ -30,10 +30,10 @@ DEFAULTS = {"bottle": 7, "bag": 5, "straw": 3, "cutlery": 2, "box": 2,
 
 
 class LiveServer:
-    def __init__(self, db_path):
+    def __init__(self, db_path, config=None):
         # Keep test output readable: no per-request access log lines.
         logging.getLogger("werkzeug").setLevel(logging.ERROR)
-        self.app = create_app({"DATABASE": db_path})
+        self.app = create_app(dict({"DATABASE": db_path}, **(config or {})))
         self.server = make_server("127.0.0.1", 0, self.app, threaded=True)
         self.base = "http://127.0.0.1:%d" % self.server.server_port
         self.thread = threading.Thread(target=self.server.serve_forever,

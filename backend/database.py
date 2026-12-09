@@ -4,8 +4,9 @@ SQLite database setup for PlastiTrack.
 * The database file lives in ``<project root>/database/plastitrack.db`` by
   default (override with the PLASTITRACK_DB environment variable or the
   ``DATABASE`` Flask config key - the tests use a temporary file).
-* All tables are created automatically on start-up (CREATE TABLE IF NOT
-  EXISTS), so no manual migration step is needed.
+* The base tables are created automatically on start-up (CREATE TABLE IF
+  NOT EXISTS); later changes are versioned migrations in migrations.py,
+  applied automatically on start-up after a backup of existing data.
 * The built-in challenge catalogue is inserted/updated on start-up.
 """
 
@@ -13,6 +14,8 @@ import os
 import sqlite3
 
 from flask import current_app, g
+
+from . import migrations
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_DB_PATH = os.path.join(PROJECT_ROOT, "database", "plastitrack.db")
@@ -133,7 +136,8 @@ def get_db_path(app=None):
 
 REQUIRED_TABLES = {"users", "footprints", "footprint_items", "challenges",
                    "user_challenges", "challenge_checkins", "teams",
-                   "team_members"}
+                   "team_members", "accounts", "legacy_claims",
+                   "auth_attempts"}
 
 
 def connect(path):
@@ -164,12 +168,14 @@ def close_db(_exc=None):
 
 
 def init_db(path):
-    """Create the database file, tables and challenge catalogue."""
+    """Create the database file, tables and challenge catalogue, then apply
+    any pending migrations. Returns the list of applied migrations."""
     folder = os.path.dirname(os.path.abspath(path))
     os.makedirs(folder, exist_ok=True)
     conn = connect(path)
     try:
         conn.executescript(SCHEMA)
+        applied = migrations.migrate(conn, path)
         conn.executemany(
             """INSERT INTO challenges
                    (id, slug, title, description, related_item, duration_days)
@@ -184,8 +190,16 @@ def init_db(path):
         conn.commit()
     finally:
         conn.close()
+    return applied
 
 
 def init_app(app):
-    init_db(get_db_path(app))
+    for step in init_db(get_db_path(app)):
+        # A brand-new database is simply created at the latest version;
+        # only migrating existing data is worth a warning.
+        log = app.logger.warning if step["backup"] else app.logger.info
+        log(
+            "Database migrated to version %d (%s).%s", step["version"],
+            step["name"], " Backup: %s" % step["backup"]
+            if step["backup"] else "")
     app.teardown_appcontext(close_db)

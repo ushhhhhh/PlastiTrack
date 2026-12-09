@@ -7,7 +7,9 @@
  * - All dynamic content is built with createElement + textContent (never
  *   innerHTML), so user-entered text such as team names is always shown as
  *   plain text and can never run as code.
- * - There is no login: a PlastiTrack ID is a nickname, not a password.
+ * - Students sign in to their own account (session cookie, HttpOnly, set
+ *   by the server). state.userId is the signed-in student's PlastiTrack
+ *   ID; it is empty when nobody is signed in.
  * - All calculations are rule-based (see script.js and the backend); there
  *   is no AI or machine learning here.
  */
@@ -15,11 +17,14 @@
   "use strict";
 
   var API = window.PlastiAPI;
-  var STORAGE_KEY = "plastitrack.userId";
+  // Before accounts existed the chosen nickname was kept here. It is
+  // removed on load and no longer used.
+  var OLD_STORAGE_KEY = "plastitrack.userId";
 
   var state = {
     online: false,        // server reachable?
-    userId: "",           // normalised (lowercase) id, "" if none
+    userId: "",           // signed-in student's PlastiTrack ID, "" if none
+    account: null,        // {plastitrack_id, username, display_name, ...}
     snapshot: null,       // {raw, check} captured when Calculate is clicked
     stale: false,         // inputs edited after the last Calculate
     saving: false,
@@ -76,12 +81,8 @@
     for (var i = 1; i < arguments.length; i++) { append(container, arguments[i]); }
   }
 
-  function storageGet() {
-    try { return window.localStorage.getItem(STORAGE_KEY) || ""; }
-    catch (e) { return ""; }
-  }
-  function storageSet(value) {
-    try { window.localStorage.setItem(STORAGE_KEY, value); } catch (e) { /* ignore */ }
+  function forgetOldStoredId() {
+    try { window.localStorage.removeItem(OLD_STORAGE_KEY); } catch (e) { /* ignore */ }
   }
 
   function itemNames() {
@@ -180,7 +181,9 @@
       state.online = true;
       setBanner("ok", "Connected to the PlastiTrack server. Saving, challenges, " +
         "passport and campus features are available.");
-      refreshAll();
+      return API.me().then(function (who) {
+        setAccount(who && who.authenticated ? who.user : null);
+      }, function () { setAccount(null); }).then(refreshGlobal);
     }).catch(function (err) {
       state.online = false;
       setBanner("warn", errorText(err) + " The footprint calculator still works without the server.");
@@ -210,26 +213,115 @@
 
   function refreshAll() { refreshUser(); refreshGlobal(); }
 
-  /* --------------------------------------------------- user id --- */
+  /* --------------------------------------------------- account --- */
 
-  function applyUserId(raw, announce) {
-    var msg = $("pt-user-msg");
-    var result = API.normaliseUserId(raw);
-    if (!result.ok) {
-      setMsg(msg, result.error, "error");
-      return false;
-    }
-    var changed = String(raw).trim() !== result.value;
-    state.userId = result.value;
-    $("pt-user").value = result.value;
-    storageSet(result.value);
-    if (announce) {
-      setMsg(msg, "Using ID \"" + result.value + "\"" +
-        (changed ? " (IDs are stored in lowercase)." : "."), "success");
+  function show(node, visible) { if (node) { node.hidden = !visible; } }
+
+  function accountLabel(user) {
+    return user.display_name ? user.display_name + " (" + user.username + ")" : user.username;
+  }
+
+  /* Signed in (user) or signed out (null): update the bar and reload every
+     personal section, so one student's data is never left on screen. */
+  function setAccount(user) {
+    state.account = user || null;
+    state.userId = user ? user.plastitrack_id : "";
+    show($("pt-account-in"), !!user);
+    show($("pt-account-out"), !user);
+    var who = $("pt-account-who");
+    if (who) {
+      clear(who);
+      if (user) {
+        append(who, "Signed in as ", el("b", null, accountLabel(user)),
+               " · PlastiTrack ID ", el("code", null, user.plastitrack_id));
+      }
     }
     updateSaveButton();
     refreshUser();
-    return true;
+  }
+
+  function selectTab(which) {
+    var register = which === "register";
+    show($("pt-signin-form"), !register);
+    show($("pt-register-form"), register);
+    var a = $("pt-tab-signin"), b = $("pt-tab-register");
+    if (a) { a.setAttribute("aria-pressed", String(!register)); a.className = "pt-tab" + (register ? "" : " pt-tab-on"); }
+    if (b) { b.setAttribute("aria-pressed", String(register)); b.className = "pt-tab" + (register ? " pt-tab-on" : ""); }
+    setMsg($("pt-account-msg"), "");
+  }
+
+  function value(id) { var n = $(id); return n ? String(n.value || "") : ""; }
+  function setValue(id, v) { var n = $(id); if (n) { n.value = v; } }
+
+  function accountError(err) {
+    var details = (err && err.details) || {};
+    var labels = { username: "Username", password: "Password", display_name: "Display name",
+                   claim_id: "Earlier PlastiTrack ID", claim_code: "Claim code",
+                   current_password: "Current password", new_password: "New password" };
+    var lines = Object.keys(details).map(function (k) { return (labels[k] || k) + ": " + details[k]; });
+    setMsg($("pt-account-msg"), errorText(err), "error", lines);
+  }
+
+  /* Disable a form's button while its request runs (no double submits). */
+  function busy(buttonId, on) { var b = $(buttonId); if (b) { b.disabled = on; } }
+
+  function onSignIn(e) {
+    if (e) { e.preventDefault(); }
+    if (!state.online) { setMsg($("pt-account-msg"), "Start the PlastiTrack server to sign in.", "error"); return; }
+    var username = value("pt-signin-username").trim(), password = value("pt-signin-password");
+    if (!username || !password) { setMsg($("pt-account-msg"), "Enter your username and password.", "error"); return; }
+    if ($("pt-signin-btn") && $("pt-signin-btn").disabled) { return; }
+    busy("pt-signin-btn", true);
+    API.login(username, password).then(function (res) {
+      setValue("pt-signin-password", "");
+      setAccount(res.user);
+      setMsg($("pt-account-msg"), "Signed in as " + res.user.username + ".", "success");
+    }).catch(accountError).then(function () { busy("pt-signin-btn", false); });
+  }
+
+  function onRegister(e) {
+    if (e) { e.preventDefault(); }
+    if (!state.online) { setMsg($("pt-account-msg"), "Start the PlastiTrack server to create an account.", "error"); return; }
+    if ($("pt-register-btn") && $("pt-register-btn").disabled) { return; }
+    var details = {
+      username: value("pt-register-username").trim(),
+      password: value("pt-register-password")
+    };
+    var name = value("pt-register-name").trim();
+    if (name) { details.display_name = name; }
+    // Claim fields count only while their box is open: text typed there and
+    // then hidden again must not turn a normal sign-up into a failed claim.
+    var claimBox = $("pt-claim-box");
+    var claimId = value("pt-claim-id").trim(), claimCode = value("pt-claim-code").trim();
+    if (claimBox && claimBox.open && (claimId || claimCode)) {
+      details.claim_id = claimId; details.claim_code = claimCode;
+    }
+    busy("pt-register-btn", true);
+    API.register(details).then(function (res) {
+      ["pt-register-password", "pt-claim-code", "pt-claim-id"].forEach(function (id) { setValue(id, ""); });
+      setAccount(res.user);
+      setMsg($("pt-account-msg"), "Account created. Your PlastiTrack ID is " + res.user.plastitrack_id +
+        (details.claim_id ? " and your earlier records are now in this account." : "."), "success");
+    }).catch(accountError).then(function () { busy("pt-register-btn", false); });
+  }
+
+  function onSignOut() {
+    busy("pt-signout", true);
+    API.logout().catch(function () { /* signed out locally either way */ }).then(function () {
+      setAccount(null);
+      setMsg($("pt-account-msg"), "Signed out.", "success");
+      busy("pt-signout", false);
+    });
+  }
+
+  function onChangePassword(e) {
+    if (e) { e.preventDefault(); }
+    if ($("pt-password-btn") && $("pt-password-btn").disabled) { return; }
+    busy("pt-password-btn", true);
+    API.changePassword(value("pt-password-current"), value("pt-password-new")).then(function (res) {
+      setValue("pt-password-current", ""); setValue("pt-password-new", "");
+      setMsg($("pt-account-msg"), res.message, "success");
+    }).catch(accountError).then(function () { busy("pt-password-btn", false); });
   }
 
   /* ------------------------------------- 4. save & track progress --- */
@@ -277,12 +369,12 @@
     } else if (!state.online) {
       setMsg(msg, "Start the PlastiTrack server to save your footprint.", "error");
     } else if (!state.userId) {
-      setMsg(msg, "Choose your PlastiTrack ID above to save this footprint.");
+      setMsg(msg, "Sign in or create an account above to save this footprint.");
     } else {
       canSave = true;
       var check = snap.verified === true ? " Server check: results match."
         : snap.verified === false ? " Warning: the server calculated different numbers. Please recalculate." : "";
-      setMsg(msg, "Ready to save this week's footprint for \"" + state.userId + "\"." + check,
+      setMsg(msg, "Ready to save this week's footprint to your account (" + state.account.username + ")." + check,
              snap.verified === false ? "error" : null);
     }
     button.disabled = !canSave;
@@ -339,7 +431,7 @@
   function loadHistory(userId) {
     var box = $("pt-history");
     if (!box) { return; }
-    if (!userId) { showIn(box, note("Choose an ID to see your saved weeks.")); return; }
+    if (!userId) { showIn(box, note("Sign in to see your saved weeks.")); return; }
     showIn(box, note("Loading…"));
     API.getHistory(userId, 20).then(forUser(userId, function (data) {
       if (!data.total_records) {
@@ -552,7 +644,7 @@
         challengeMsg = { text: "", kind: null };
       }
       updateCheckinReminder(userId, data.challenges);
-      if (!userId) { append(box, note("Choose an ID above to join challenges.")); }
+      if (!userId) { append(box, note("Sign in above to join challenges.")); }
       else { append(box, challengeProgress(data.challenges)); }
       data.challenges.forEach(function (c) { append(box, challengeCard(c, userId)); });
     }).catch(function (err) { showIn(box, note("Challenges unavailable: " + errorText(err))); });
@@ -561,7 +653,7 @@
   function loadBadges(userId) {
     var box = $("pt-badges");
     if (!box) { return; }
-    if (!userId) { showIn(box, note("Choose an ID to see your badges.")); return; }
+    if (!userId) { showIn(box, note("Sign in to see your badges.")); return; }
     API.getProgress(userId).then(forUser(userId, function (data) {
       if (!data.badges.length) {
         showIn(box, note("No badges yet. Finish a 7-day challenge, or save three weeks, to earn one."));
@@ -590,13 +682,16 @@
     var box = $("pt-passport");
     if (!box) { return; }
     if (!userId) {
-      showIn(box, note("Choose an ID to see your passport."));
+      showIn(box, note("Sign in to see your passport."));
       passportListeners.forEach(function (fn) { fn(null, userId); });
       return;
     }
     API.getPassport(userId).then(forUser(userId, function (p) {
       passportListeners.forEach(function (fn) { fn(p, userId); });
-      if (!p) {
+      // A new account exists but has no records yet: same friendly message.
+      var empty = p && p.measured_footprint.total_records === 0 &&
+        !p.self_reported_actions.completed_challenges && !p.self_reported_actions.challenges_in_progress;
+      if (!p || empty) {
         showIn(box, note("No passport yet for \"" + userId + "\". Save a footprint or join a challenge to start one."));
         return;
       }
@@ -662,7 +757,7 @@
     if (!box) { return; }
     state.team = passport && passport.team ? passport.team : null;
     if (!userId) {
-      showIn(box, note("Choose an ID above to join a team."));
+      showIn(box, note("Sign in above to join a team."));
     } else if (!state.team) {
       showIn(box, note("\"" + userId + "\" is not in a team yet. Each student can join one team."));
     } else {
@@ -710,7 +805,7 @@
   function onJoinTeam() {
     var msg = $("pt-team-msg"), select = $("pt-team-select"), button = $("pt-team-join");
     if (!state.online) { setMsg(msg, "Start the PlastiTrack server to join a team.", "error"); return; }
-    if (!state.userId) { setMsg(msg, "Choose your PlastiTrack ID above first.", "error"); return; }
+    if (!state.userId) { setMsg(msg, "Sign in above first.", "error"); return; }
     if (!select.value) { setMsg(msg, "Choose a team from the list first.", "error"); return; }
     button.disabled = true;
     API.joinTeam(state.userId, Number(select.value)).then(function (m) {
@@ -823,13 +918,14 @@
     var save = $("pt-save");
     if (save) { save.addEventListener("click", onSave); }
 
-    var userInput = $("pt-user"), userSet = $("pt-user-set");
-    if (userSet) { userSet.addEventListener("click", function () { applyUserId(userInput.value, true); }); }
-    if (userInput) {
-      userInput.addEventListener("keydown", function (e) {
-        if (e.key === "Enter") { e.preventDefault(); applyUserId(userInput.value, true); }
-      });
-    }
+    var on = function (id, type, fn) { var n = $(id); if (n) { n.addEventListener(type, fn); } };
+    on("pt-signin-form", "submit", onSignIn);
+    on("pt-register-form", "submit", onRegister);
+    on("pt-password-form", "submit", onChangePassword);
+    on("pt-signout", "click", onSignOut);
+    on("pt-tab-signin", "click", function () { selectTab("signin"); });
+    on("pt-tab-register", "click", function () { selectTab("register"); });
+    selectTab("signin");
     var teamJoin = $("pt-team-join"), teamCreate = $("pt-team-create"), teamName = $("pt-team-name");
     if (teamJoin) { teamJoin.disabled = true; teamJoin.addEventListener("click", onJoinTeam); }
     if (teamCreate) { teamCreate.addEventListener("click", onCreateTeam); }
@@ -848,18 +944,14 @@
       });
     }
 
-    var stored = storageGet();
-    if (stored && API.normaliseUserId(stored).ok) {
-      state.userId = API.normaliseUserId(stored).value;
-      if (userInput) { userInput.value = state.userId; }
-    }
-
+    forgetOldStoredId();
+    show($("pt-account-in"), false);
     updateSaveButton();
     checkServer();
   }
 
-  // Read (never changed) by report.js for the current ID and connection
-  // status, and used by the automated tests.
+  // Read (never changed) by report.js for the signed-in student and the
+  // connection status, and used by the automated tests.
   window.PlastiIntegration = { state: state, refreshAll: refreshAll };
 
   init();

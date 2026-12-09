@@ -5,6 +5,7 @@
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
+const { jarFetch } = require("./session_jar");
 
 class TextNode {
   constructor(text) { this.nodeType = 3; this._text = String(text); this.parentNode = null; }
@@ -156,6 +157,9 @@ function makePage(options) {
   let inflight = 0;
   const storage = {};
   const winListeners = {};
+  // Session cookie of this "browser tab" (see session_jar.js).
+  const jar = { cookie: options.user ? options.user.cookie : "" };
+  const serverFetch = jarFetch(options.server || "", jar);
   const ctx = {
     document: doc,
     location: { protocol: options.protocol || "http:", hash: options.hash || "" },
@@ -163,6 +167,7 @@ function makePage(options) {
     localStorage: {
       getItem: (k) => (k in storage ? storage[k] : null),
       setItem: (k, v) => { storage[k] = String(v); },
+      removeItem: (k) => { delete storage[k]; },
     },
     AbortController, setTimeout, clearTimeout, console,
     addEventListener: (t, fn) => { (winListeners[t] = winListeners[t] || []).push(fn); },
@@ -181,7 +186,8 @@ function makePage(options) {
       calls.push({ url, method: (opts && opts.method) || "GET",
                    body: opts && opts.body ? JSON.parse(opts.body) : undefined });
       inflight++;
-      const p = options.fetch ? options.fetch(url, opts) : fetch(options.server + url, opts);
+      // A test's own fetch gets the cookie-aware one to pass requests on.
+      const p = options.fetch ? options.fetch(url, opts, serverFetch) : serverFetch(url, opts);
       return p.finally(() => { inflight--; });
     },
   };
@@ -206,7 +212,12 @@ function makePage(options) {
       (winListeners.hashchange || []).slice().forEach((fn) => fn({ type: "hashchange" }));
     },
     setInputs: (values) => { for (const [id, v] of Object.entries(values)) $("q_" + id).value = String(v); },
-    useId: (raw) => { $("pt-user").value = raw; $("pt-user-set").click(); },
+    signIn: (username, password) => {
+      $("pt-tab-signin").click();
+      $("pt-signin-username").value = username; $("pt-signin-password").value = password;
+      $("pt-signin-form").dispatch("submit");
+    },
+    jar,
     findAll: (root, pred) => findAll(root, pred),
   };
 }

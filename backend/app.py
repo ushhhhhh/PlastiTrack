@@ -11,15 +11,18 @@ unchanged) and http://127.0.0.1:5000/api/health for the API.
 
 import logging
 import os
+import secrets
 import sqlite3
+from datetime import timedelta
 
-from flask import Flask, jsonify, send_from_directory
+from flask import Flask, jsonify, request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
 from . import database
 from .calculations import DATASET_VERSION
-from .errors import ConflictError, NotFoundError, ValidationError
-from .routes import campus, challenges, footprint, history, passport
+from .errors import (AuthenticationError, ConflictError, ForbiddenError,
+                     NotFoundError, RateLimitError, ValidationError)
+from .routes import auth, campus, challenges, footprint, history, passport
 
 API_VERSION = "1.0"
 
@@ -42,13 +45,30 @@ def create_app(config=None):
         MAX_CONTENT_LENGTH=64 * 1024,
     )
     app.json.sort_keys = False
+    app.config.update(
+        # Signed session cookie: not readable by JavaScript, not sent with
+        # cross-site POSTs, expires after 14 days.
+        SESSION_COOKIE_NAME="plastitrack_session",
+        SESSION_COOKIE_HTTPONLY=True,
+        SESSION_COOKIE_SAMESITE="Lax",
+        # Set PLASTITRACK_SECURE_COOKIES=1 when the site is served over
+        # HTTPS (the cookie is then never sent over plain HTTP).
+        SESSION_COOKIE_SECURE=os.environ.get(
+            "PLASTITRACK_SECURE_COOKIES") == "1",
+        PERMANENT_SESSION_LIFETIME=timedelta(days=14),
+        # Extra origins allowed to send POST requests (normally none: the
+        # page and the API are served by this same server).
+        TRUSTED_ORIGINS=[],
+    )
     if config:
         app.config.update(config)
+    _configure_secret_key(app)
 
     database.init_app(app)
-    for module in (footprint, history, challenges, passport, campus):
+    for module in (footprint, history, challenges, passport, campus, auth):
         app.register_blueprint(module.bp)
     _register_error_handlers(app)
+    _register_origin_check(app)
     _register_frontend(app)
 
     @app.get("/api/health")
@@ -67,6 +87,53 @@ def create_app(config=None):
                         "dataset_version": DATASET_VERSION}), status
 
     return app
+
+
+def _configure_secret_key(app):
+    """The key that signs session cookies. Order: explicit config, the
+    PLASTITRACK_SECRET_KEY environment variable (use this when deploying),
+    else a random key generated once and kept in a '.secret_key' file next
+    to the database (handy for local use; never committed to git)."""
+    if app.config.get("SECRET_KEY"):
+        return
+    key = os.environ.get("PLASTITRACK_SECRET_KEY")
+    if key:
+        if len(key) < 32:
+            raise RuntimeError("PLASTITRACK_SECRET_KEY must be at least 32 "
+                               "characters long.")
+        app.config["SECRET_KEY"] = key
+        return
+    folder = os.path.dirname(os.path.abspath(database.get_db_path(app)))
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, ".secret_key")
+    try:
+        with open(path, "r", encoding="ascii") as handle:
+            key = handle.read().strip()
+    except FileNotFoundError:
+        key = ""
+    if len(key) < 32:
+        key = secrets.token_hex(32)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="ascii") as handle:
+            handle.write(key)
+    app.config["SECRET_KEY"] = key
+
+
+def _register_origin_check(app):
+    """Cross-site request forgery protection (with SameSite=Lax cookies):
+    a state-changing /api request that comes from another website's page
+    (its Origin header names a different site) is refused."""
+    @app.before_request
+    def check_origin():
+        if request.method in ("GET", "HEAD", "OPTIONS")                 or not request.path.startswith("/api/"):
+            return None
+        origin = request.headers.get("Origin")
+        if origin is None:
+            return None            # not sent by a browser page (curl, tests)
+        own = request.host_url.rstrip("/")
+        if origin == own or origin in app.config["TRUSTED_ORIGINS"]:
+            return None
+        return _error(403, "Requests from other websites are not allowed.")
 
 
 def _error(status, message, details=None):
@@ -88,6 +155,20 @@ def _register_error_handlers(app):
     @app.errorhandler(ConflictError)
     def handle_conflict(exc):
         return _error(409, exc.message)
+
+    @app.errorhandler(AuthenticationError)
+    def handle_unauthenticated(exc):
+        return _error(401, exc.message)
+
+    @app.errorhandler(ForbiddenError)
+    def handle_forbidden(exc):
+        return _error(403, exc.message)
+
+    @app.errorhandler(RateLimitError)
+    def handle_rate_limit(exc):
+        response, status = _error(429, exc.message)
+        response.headers["Retry-After"] = str(exc.retry_after)
+        return response, status
 
     @app.errorhandler(HTTPException)
     def handle_http(exc):

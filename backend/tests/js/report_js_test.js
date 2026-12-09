@@ -8,6 +8,7 @@
 const assert = require("assert");
 const { execFileSync } = require("child_process");
 const { makePage } = require("./fake_dom");
+const { registerAccount } = require("./session_jar");
 
 const ROOT = process.argv[2];
 const SERVER = process.argv[3];
@@ -17,6 +18,7 @@ const DEFAULTS = { bottle: 7, bag: 5, straw: 3, cutlery: 2, box: 2, cup: 4, wrap
 const LOWER = { bottle: 2, bag: 1, straw: 0, cutlery: 0, box: 0, cup: 1, wrap: 0 };
 let n = 0;
 const freshId = (p) => (p || "rep") + "_" + Date.now().toString(36) + (n++);
+const account = (prefix) => registerAccount(SERVER, prefix);
 const page = (opts) => makePage(Object.assign({ root: ROOT, server: SERVER, scripts: ALL }, opts || {}));
 
 async function api(method, url, body) {
@@ -42,12 +44,12 @@ test("no ID: readable message, print never called", async () => {
   const p = page();
   await p.settle();
   await generate(p);
-  assert.match(p.text("pt-report-msg"), /Choose your PlastiTrack ID/);
+  assert.match(p.text("pt-report-msg"), /Sign in above first/);
   assert.strictEqual(p.prints.length, 0);
 });
 
 test("no saved footprint: explains calculate + save first, print never called", async () => {
-  const p = page({ storedId: freshId() });
+  const p = page({ user: await account() });
   await p.settle();
   await generate(p);
   assert.match(p.text("pt-report-msg"), /no saved footprints/);
@@ -57,7 +59,7 @@ test("no saved footprint: explains calculate + save first, print never called", 
 });
 
 test("file:// page: readable message, no requests, no print", async () => {
-  const p = page({ protocol: "file:", storedId: freshId() });
+  const p = page({ protocol: "file:", user: await account() });
   await p.settle();
   await generate(p);
   assert.match(p.text("pt-report-msg"), /opened from a file/);
@@ -67,8 +69,8 @@ test("file:// page: readable message, no requests, no print", async () => {
 
 test("server goes down: readable error, no print, button re-enabled", async () => {
   let down = false;
-  const p = page({ storedId: freshId(),
-    fetch: (url, opts) => down ? Promise.reject(new TypeError("Failed to fetch")) : fetch(SERVER + url, opts) });
+  const p = page({ user: await account(),
+    fetch: (url, opts, viaBrowser) => down ? Promise.reject(new TypeError("Failed to fetch")) : viaBrowser(url, opts) });
   await p.settle();
   await saveViaUi(p, DEFAULTS);
   down = true;
@@ -81,8 +83,8 @@ test("server goes down: readable error, no print, button re-enabled", async () =
 /* --------------------------------------------- report content --- */
 
 test("one saved week: real figures, honest 'not enough history', print mode on/off", async () => {
-  const id = freshId();
-  const p = page({ storedId: id });
+  const acct = await account(); const id = acct.id;
+  const p = page({ user: acct });
   await p.settle();
   await saveViaUi(p, DEFAULTS);
   await generate(p);
@@ -153,11 +155,11 @@ async function completeWithDailyCheckins(userId, challengeId) {
 }
 
 test("full history: comparison, chart, passport split, campus rank match the API", async () => {
-  const id = freshId();
+  const acct = await account(); const id = acct.id;
   const teamName = "Report Team " + freshId("t");
   const team = await api("POST", "/api/campus/teams", { name: teamName });
   await api("POST", "/api/campus/join", { user_id: id, team_id: team.id });
-  const p = page({ storedId: id });
+  const p = page({ user: acct });
   await p.settle();
   await saveViaUi(p, DEFAULTS);
   await saveViaUi(p, LOWER);
@@ -202,13 +204,13 @@ test("full history: comparison, chart, passport split, campus rank match the API
 });
 
 test("sample data never appears, even with 'Show sample data' ticked", async () => {
-  const id = freshId();
+  const acct = await account(); const id = acct.id;
   const team = await api("POST", "/api/campus/teams", { name: "Real " + freshId("t") });
   await api("POST", "/api/campus/join", { user_id: id, team_id: team.id });
   execFileSync(process.env.PT_PYTHON, ["-m", "backend.seed_sample_data"],
                { cwd: ROOT, env: Object.assign({}, process.env, { PLASTITRACK_DB: process.env.PT_DB }) });
   try {
-    const p = page({ storedId: id });
+    const p = page({ user: acct });
     await p.settle();
     p.$("pt-show-sample").checked = true; p.$("pt-show-sample").dispatch("change"); await p.settle();
     assert.match(p.text("pt-leaderboard"), /\[SAMPLE\]/, "dashboard shows sample when ticked");
@@ -231,11 +233,11 @@ test("sample data never appears, even with 'Show sample data' ticked", async () 
 });
 
 test("XSS: HTML in a team name is printed as plain text", async () => {
-  const id = freshId();
+  const acct = await account(); const id = acct.id;
   const evil = '<img src=x onerror="alert(1)"> ' + freshId("x");
   const team = await api("POST", "/api/campus/teams", { name: evil });
   await api("POST", "/api/campus/join", { user_id: id, team_id: team.id });
-  const p = page({ storedId: id });
+  const p = page({ user: acct });
   await p.settle();
   await saveViaUi(p, DEFAULTS);
   await generate(p);
@@ -245,7 +247,7 @@ test("XSS: HTML in a team name is printed as plain text", async () => {
 });
 
 test("report contains no buttons, inputs, links or forms", async () => {
-  const p = page({ storedId: freshId() });
+  const p = page({ user: await account() });
   await p.settle();
   await saveViaUi(p, DEFAULTS);
   await generate(p);
@@ -254,7 +256,7 @@ test("report contains no buttons, inputs, links or forms", async () => {
 });
 
 test("generating twice replaces the report (no duplicates)", async () => {
-  const p = page({ storedId: freshId() });
+  const p = page({ user: await account() });
   await p.settle();
   await saveViaUi(p, DEFAULTS);
   await generate(p);
