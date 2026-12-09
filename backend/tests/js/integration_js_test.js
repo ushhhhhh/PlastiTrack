@@ -374,7 +374,41 @@ test("challenges: listed without ID, no buttons until ID chosen", async () => {
   assert.strictEqual(page.findAll(page.$("pt-challenge-list"), (e) => e.tagName === "BUTTON").length, 0);
 });
 
-test("challenges: join -> complete -> badge, all through the buttons", async () => {
+function checkInButtons(page) {
+  return page.findAll(page.$("pt-challenge-list"),
+    (e) => e.tagName === "BUTTON" && /^Check in for today/.test(e.textContent));
+}
+
+/* Server's "today" for a user (the browser never decides the day). */
+async function serverToday(userId) {
+  const r = await fetch(SERVER + "/api/challenges?user_id=" + userId);
+  const joined = (await r.json()).challenges.find((c) => c.streak);
+  return joined.streak.today;
+}
+
+function addDays(ymd, k) {
+  const d = new Date(ymd + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + k);
+  return d.toISOString().slice(0, 10);
+}
+
+/* Write past check-ins straight into the server's SQLite file - the only
+   way to simulate earlier days against a real server. */
+function seedCheckins(userId, challengeId, dates) {
+  const { execFileSync } = require("child_process");
+  const code = [
+    "import sqlite3, sys, json",
+    "c = sqlite3.connect(sys.argv[1])",
+    "for i, d in enumerate(json.loads(sys.argv[4])):",
+    "    c.execute(\"INSERT INTO challenge_checkins (user_id, challenge_id, checkin_date, streak_day, journey, created_at)"
+      + " VALUES (?, ?, ?, ?, 1, 'seed')\", (sys.argv[2], int(sys.argv[3]), d, i + 1))",
+    "c.commit()",
+  ].join("\n");
+  execFileSync(process.env.PT_PYTHON, ["-c", code, process.env.PT_DB, userId, String(challengeId),
+                                       JSON.stringify(dates)]);
+}
+
+test("challenges: join -> daily check-in -> tracker, no badge after day 1", async () => {
   const id = freshId();
   const page = makePage({ storedId: id });
   await page.settle();
@@ -382,31 +416,97 @@ test("challenges: join -> complete -> badge, all through the buttons", async () 
   buttonsIn(page, "pt-challenge-list", "Join challenge")[0].click();
   await page.settle();
   assert.deepStrictEqual(posts(page, "/api/challenges/join")[0].body, { user_id: id, challenge_id: 1 });
-  assert.match(page.text("pt-challenge-list"), /Joined "Avoid plastic water bottles/);
-  assert.match(page.text("pt-challenge-list"), /In progress/);
-  buttonsIn(page, "pt-challenge-list", "Mark as completed")[0].click();
+  let list = page.text("pt-challenge-list");
+  assert.match(list, /Joined "Avoid plastic water bottles/);
+  assert.match(list, /In progress/);
+  assert.match(list, /0\/7 days · current streak/);
+  assert.match(list, /Today's check-in is ready\. Mark Day 1/);
+  assert.match(page.text("pt-checkin-reminder"), /Today's check-in is waiting\..*Avoid plastic water bottles/);
+  assert.strictEqual(page.$("pt-checkin-reminder").hidden, false);
+  const tracker = page.findAll(page.$("pt-challenge-list"), (e) => e.className === "pt-streak-days")[0];
+  assert.strictEqual(tracker.children.length, 7);
+
+  assert.deepStrictEqual(checkInButtons(page).map((b) => b.textContent), ["Check in for today (Day 1)"]);
+  const button = checkInButtons(page)[0];
+  button.click(); button.click();                      // double click
   await page.settle();
-  assert.strictEqual(posts(page, "/api/challenges/complete").length, 1);
-  assert.match(page.text("pt-challenge-list"), /self-reported/);
-  assert.match(page.text("pt-challenge-list"), /does not change your measured footprint/);
+  assert.strictEqual(posts(page, "/api/challenges/checkin").length, 1, "button sends one request");
+  assert.deepStrictEqual(posts(page, "/api/challenges/checkin")[0].body, { user_id: id, challenge_id: 1 });
+  list = page.text("pt-challenge-list");
+  assert.match(list, /Great job! Day 1 of 7 completed\. Come back tomorrow to continue your streak\./);
+  assert.match(list, /does not change your measured footprint/);
+  assert.match(list, /1\/7 days/);
+  assert.match(list, /Next check-in: Tomorrow/);
+  assert.match(list, /Today's check-in is done/);
+  assert.strictEqual(checkInButtons(page).length, 0, "no second check-in today");
+  const done = page.findAll(page.$("pt-challenge-list"), (e) => /\bpt-day-done\b/.test(e.className));
+  assert.strictEqual(done.length, 1);
+  assert.strictEqual(page.$("pt-checkin-reminder").hidden, true);
+  assert.match(page.text("pt-badges"), /No badges yet/);
+
+  // The API itself refuses a second check-in today (not just the UI).
+  const again = await fetch(SERVER + "/api/challenges/checkin", { method: "POST",
+    headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user_id: id, challenge_id: 1 }) });
+  assert.strictEqual(again.status, 409);
+});
+
+test("challenges: welcome back -> day 7 -> completed with badge", async () => {
+  const id = freshId();
+  await fetch(SERVER + "/api/challenges/join", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: id, challenge_id: 3 }) });
+  const today = await serverToday(id);
+  seedCheckins(id, 3, [-6, -5, -4, -3, -2, -1].map((k) => addDays(today, k)));
+  const page = makePage({ storedId: id });
+  await page.settle();
+  assert.match(page.text("pt-checkin-reminder"), /Welcome back! Your next daily check-in is ready\./);
+  let list = page.text("pt-challenge-list");
+  assert.match(list, /Welcome back! Your next daily check-in is ready \(Day 7 of 7\)/);
+  assert.match(list, /6\/7 days/);
+  assert.match(page.text("pt-badges"), /No badges yet/);
+  assert.deepStrictEqual(checkInButtons(page).map((b) => b.textContent), ["Check in for today (Day 7)"]);
+  checkInButtons(page)[0].click();
+  await page.settle();
+  list = page.text("pt-challenge-list");
+  assert.match(list, /Congratulations! You completed your 7-day challenge!/);
+  assert.match(list, /7\/7 days/);
+  assert.match(list, /Completed on .* \(self-reported\)/);
+  assert.strictEqual(checkInButtons(page).length, 0);
   assert.match(page.text("pt-badges"), /First Step/);
   assert.match(page.text("pt-badges"), /Self-reported/);
-  assert.strictEqual(buttonsIn(page, "pt-challenge-list", "Mark as completed").length, 0);
   assert.strictEqual(buttonsIn(page, "pt-challenge-list", "Join challenge").length, 4);
+});
+
+test("challenges: a missed day resets the streak and offers a restart", async () => {
+  const id = freshId();
+  await fetch(SERVER + "/api/challenges/join", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: id, challenge_id: 2 }) });
+  const today = await serverToday(id);
+  seedCheckins(id, 2, [-5, -4, -3].map((k) => addDays(today, k)));     // then 2 days missed
+  const page = makePage({ storedId: id });
+  await page.settle();
+  let list = page.text("pt-challenge-list");
+  assert.match(list, /You missed a day, so your streak has reset\./);
+  assert.match(list, /earlier check-ins stay in your history/);
+  assert.match(list, /0\/7 days/);
+  assert.deepStrictEqual(checkInButtons(page).map((b) => b.textContent), ["Check in for today (Day 1)"]);
+  checkInButtons(page)[0].click();
+  await page.settle();
+  assert.match(page.text("pt-challenge-list"), /Great job! Day 1 of 7 completed/);
 });
 
 test("challenges: server conflict message is shown, not swallowed", async () => {
   const id = freshId();
-  const page = makePage({ storedId: id });
-  await page.settle();
-  // Complete in "another tab" first, then click the stale button here.
   await fetch(SERVER + "/api/challenges/join", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ user_id: id, challenge_id: 2 }) });
-  await fetch(SERVER + "/api/challenges/complete", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_id: id, challenge_id: 2 }) });
-  buttonsIn(page, "pt-challenge-list", "Join challenge")[1].click();
+  const page = makePage({ storedId: id });
   await page.settle();
-  assert.match(page.text("pt-challenge-list"), /already completed/);
+  // Check in from "another tab" first, then click the stale button here.
+  await fetch(SERVER + "/api/challenges/checkin", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: id, challenge_id: 2 }) });
+  checkInButtons(page)[0].click();
+  await page.settle();
+  assert.match(page.text("pt-challenge-list"), /already checked in today/);
+  assert.strictEqual(checkInButtons(page).length, 0);
 });
 
 test("passport: new user gets a friendly message, not an error", async () => {
@@ -429,15 +529,15 @@ test("passport: measured and self-reported sections, estimate explained", async 
   page.setInputs(LOWER); page.$("go").click(); await page.settle();
   page.$("pt-save").click(); await page.settle();
   buttonsIn(page, "pt-challenge-list", "Join challenge")[0].click(); await page.settle();
-  buttonsIn(page, "pt-challenge-list", "Mark as completed")[0].click(); await page.settle();
+  checkInButtons(page)[0].click(); await page.settle();
   text = page.text("pt-passport");
   assert.match(text, /2saved footprints/);
-  assert.match(text, /1challenges completed/);
+  assert.match(text, /0challenges completed/);             // day 1 of 7 only
   assert.match(text, /-172 gchange \/ week since first save/);
   assert.match(text, /Estimated plastic avoided since your first save/);
   assert.match(text, /less than one week/);           // honest note for same-day saves
   assert.match(text, /Self-reported actions/);
-  assert.match(text, /Completed: Avoid plastic water bottles/);
+  assert.match(text, /No challenges completed yet/);
   assert.match(text, /approximate project assumption/);
   assert.match(text, /Team: not in a campus team yet/);
   assert.match(page.text("pt-badges"), /Measured Reducer/);

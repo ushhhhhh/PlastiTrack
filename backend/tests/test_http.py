@@ -120,9 +120,36 @@ class DatabaseLifecycleTests(LiveServerTestCase):
         _, after = self.live.json("GET", "/api/passport?user_id=riya_22")
         self.assertEqual(before, after)
         self.assertEqual(after["measured_footprint"]["total_records"], 1)
+        # One check-in (via the old /complete endpoint) is day 1 of 7,
+        # not a completed challenge.
         self.assertEqual(after["self_reported_actions"]
-                         ["completed_challenges"], 1)
+                         ["completed_challenges"], 0)
+        self.assertEqual(after["self_reported_actions"]
+                         ["challenges_in_progress"], 1)
         self.assertEqual(after["team"]["team_name"], "Persist Team")
+
+    def test_daily_checkins_persist_across_server_restart(self):
+        self.live.json("POST", "/api/challenges/join",
+                       {"user_id": "riya_22", "challenge_id": 2})
+        status, body = self.live.json("POST", "/api/challenges/checkin",
+                                      {"user_id": "riya_22",
+                                       "challenge_id": 2})
+        self.assertEqual((status, body["checkin"]["streak_day"]), (201, 1))
+
+        self.live.stop()                       # "restart Flask"
+        self.live = LiveServer(self.db_path)
+
+        _, data = self.live.json("GET", "/api/challenges?user_id=riya_22")
+        streak = data["challenges"][1]["streak"]
+        self.assertEqual((streak["current_streak"], streak["state"],
+                          streak["total_checkins"]),
+                         (1, "checked_in_today", 1))
+        # The restart does not allow a second check-in on the same day.
+        status, body = self.live.json("POST", "/api/challenges/checkin",
+                                      {"user_id": "riya_22",
+                                       "challenge_id": 2})
+        self.assertEqual(status, 409)
+        self.assertIn("already checked in today", body["error"])
 
 
 class ConcurrencyRegressionTests(LiveServerTestCase):
@@ -144,6 +171,20 @@ class ConcurrencyRegressionTests(LiveServerTestCase):
             {"user_id": "racer_1", "challenge_id": 3})[0])
         self.assertEqual(codes.count(200), 1, codes)
         self.assertEqual(codes.count(409), len(codes) - 1, codes)
+
+    def test_concurrent_duplicate_daily_checkin(self):
+        """Many identical check-ins at the same instant: exactly one is
+        stored for the day, the rest get 409 - never 500."""
+        self.live.json("POST", "/api/challenges/join",
+                       {"user_id": "racer_1", "challenge_id": 4})
+        codes = burst(lambda: self.live.json(
+            "POST", "/api/challenges/checkin",
+            {"user_id": "racer_1", "challenge_id": 4})[0])
+        self.assertEqual(codes.count(201), 1, codes)
+        self.assertEqual(codes.count(409), len(codes) - 1, codes)
+        _, data = self.live.json("GET", "/api/challenges?user_id=racer_1")
+        self.assertEqual(data["challenges"][3]["streak"]["total_checkins"],
+                         1)
 
     def test_concurrent_duplicate_team_creation(self):
         codes = burst(lambda: self.live.json(

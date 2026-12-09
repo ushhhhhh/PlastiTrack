@@ -64,6 +64,24 @@ CREATE TABLE IF NOT EXISTS user_challenges (
     PRIMARY KEY (user_id, challenge_id)
 );
 
+-- Daily check-ins for a joined challenge (self-reported). One row per user,
+-- per challenge, per calendar day - enforced by the UNIQUE constraint, so a
+-- duplicate check-in is impossible even if two requests arrive together.
+-- Rows are never deleted when a streak breaks: they stay as history, and
+-- the next check-in simply starts a new journey at day 1.
+CREATE TABLE IF NOT EXISTS challenge_checkins (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    challenge_id  INTEGER NOT NULL REFERENCES challenges(id),
+    checkin_date  TEXT NOT NULL,             -- YYYY-MM-DD, server calendar day
+    streak_day    INTEGER NOT NULL CHECK (streak_day >= 1),
+    journey       INTEGER NOT NULL CHECK (journey >= 1), -- 1st, 2nd... attempt
+    created_at    TEXT NOT NULL,             -- ISO 8601, UTC
+    UNIQUE (user_id, challenge_id, checkin_date)
+);
+CREATE INDEX IF NOT EXISTS idx_checkins_user_challenge
+    ON challenge_checkins(user_id, challenge_id, checkin_date);
+
 CREATE TABLE IF NOT EXISTS teams (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     name         TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -114,7 +132,8 @@ def get_db_path(app=None):
 
 
 REQUIRED_TABLES = {"users", "footprints", "footprint_items", "challenges",
-                   "user_challenges", "teams", "team_members"}
+                   "user_challenges", "challenge_checkins", "teams",
+                   "team_members"}
 
 
 def connect(path):

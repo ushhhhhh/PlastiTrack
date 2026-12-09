@@ -185,8 +185,14 @@
       return request("POST", "/api/challenges/join",
                      { user_id: userId, challenge_id: challengeId });
     },
+    /* Kept for compatibility: the server now treats it as today's check-in. */
     completeChallenge: function (userId, challengeId) {
       return request("POST", "/api/challenges/complete",
+                     { user_id: userId, challenge_id: challengeId });
+    },
+    /* Today's daily check-in (one per challenge per calendar day). */
+    checkInChallenge: function (userId, challengeId) {
+      return request("POST", "/api/challenges/checkin",
                      { user_id: userId, challenge_id: challengeId });
     },
     getProgress: function (userId) {

@@ -1,10 +1,28 @@
 """
-Eco Challenge logic: listing, joining, completing and badges.
+Eco Challenge logic: listing, joining, daily check-ins, streaks and badges.
 
-IMPORTANT: completing a challenge is a SELF-REPORTED action. It never adds
-plastic savings to anybody's footprint. Only saved footprint calculations
-(measured data) can show a reduction.
+A joined challenge is a seven-day journey of DAILY check-ins:
+
+* one check-in per user, per challenge, per calendar day (enforced by a
+  UNIQUE constraint in SQLite, not only by the frontend);
+* a check-in on the day after the previous one continues the streak; after a
+  missed calendar day the next check-in starts again at day 1 (earlier
+  check-ins stay in the history);
+* after ``duration_days`` consecutive check-ins the challenge is marked
+  completed - only then do the challenge badges count it.
+
+Calendar-day policy: "today" is the server's date, never the browser's. By
+default that is the server computer's local calendar day; set the config key
+CHECKIN_UTC_OFFSET_MINUTES (e.g. 330 for India) to pin a fixed time zone.
+
+IMPORTANT: check-ins and completions are SELF-REPORTED. They never add
+plastic savings to anybody's footprint or to the campus leaderboard. Only
+saved footprint calculations (measured data) can show a reduction.
 """
+
+from datetime import date, datetime, timedelta, timezone
+
+from flask import current_app, has_app_context
 
 from .. import models
 from ..errors import ConflictError, NotFoundError, ValidationError
@@ -15,6 +33,23 @@ SELF_REPORTED_NOTE = (
     "add any plastic savings; reductions are only shown from your saved "
     "footprint calculations."
 )
+
+
+# ------------------------------------------------------ calendar days ----
+
+def _now_utc():
+    """Current time (patched in tests to simulate later days)."""
+    return datetime.now(timezone.utc)
+
+
+def server_today():
+    """Today's calendar day by the server's clock (see module docstring)."""
+    now = _now_utc()
+    offset = (current_app.config.get("CHECKIN_UTC_OFFSET_MINUTES")
+              if has_app_context() else None)
+    if offset is None:
+        return now.astimezone().date()          # server's local time zone
+    return (now + timedelta(minutes=int(offset))).date()
 
 
 def _challenge_to_dict(row):
@@ -62,11 +97,14 @@ def list_challenges(db, user_id=None):
     if user_id:
         user_id = models.validate_user_id(user_id)
         progress = _user_rows(db, user_id)
+        today = server_today()
         for c in challenges:
             p = progress.get(c["id"])
             c["status"] = p["status"] if p else "not_joined"
             c["joined_at"] = p["joined_at"] if p else None
             c["completed_at"] = p["completed_at"] if p else None
+            c["streak"] = (streak_info(db, user_id, c, p["status"], today)
+                           if p else None)
     return {"challenges": challenges, "note": SELF_REPORTED_NOTE}
 
 
@@ -87,34 +125,186 @@ def join_challenge(db, user_id, challenge_ref):
     row = _user_rows(db, user_id)[challenge["id"]]
     if not created and row["status"] == "completed":
         raise ConflictError("You have already completed this challenge.")
-    return _entry(challenge, row), created
+    return _entry(challenge, row, streak_info(
+        db, user_id, challenge, row["status"])), created
 
 
-def complete_challenge(db, user_id, challenge_ref, completed_at=None):
+def check_in(db, user_id, challenge_ref, today=None):
+    """Record today's self-reported check-in for a joined challenge.
+
+    Returns a dict with the stored check-in, the updated entry/streak, a
+    message and whether this check-in completed the challenge. Raises
+    ConflictError if the user has not joined, already completed the
+    challenge, or already checked in today."""
     user_id = models.validate_user_id(user_id, sample=False)
     challenge = get_challenge(db, challenge_ref)
-    # Atomic state change joined -> completed. Only one request can win; a
-    # duplicate (even sent at the same instant) updates 0 rows.
-    cur = db.execute(
-        "UPDATE user_challenges SET status = 'completed', completed_at = ? "
-        "WHERE user_id = ? AND challenge_id = ? AND status = 'joined'",
-        (completed_at or models.now_iso(), user_id, challenge["id"]))
-    db.commit()
-    if cur.rowcount != 1:
-        existing = _user_rows(db, user_id).get(challenge["id"])
-        if existing is None:
+    duration = challenge["duration_days"]
+    today = today or server_today()
+
+    # One write transaction: the read-decide-insert-complete steps cannot
+    # interleave with another request. The UNIQUE constraint is the final
+    # guard against duplicates either way.
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        row = db.execute(
+            "SELECT status FROM user_challenges WHERE user_id = ? AND "
+            "challenge_id = ?", (user_id, challenge["id"])).fetchone()
+        if row is None:
+            raise ConflictError("Join the challenge before checking in.")
+        if row["status"] == "completed":
+            raise ConflictError("This challenge is already completed.")
+
+        last = _last_checkin(db, user_id, challenge["id"])
+        if last is not None and last["date"] >= today:
             raise ConflictError(
-                "Join the challenge before marking it complete.")
-        raise ConflictError("This challenge is already completed.")
-    entry = _entry(challenge, _user_rows(db, user_id)[challenge["id"]])
-    progress = get_progress(db, user_id)
-    return entry, progress
+                "You have already checked in today for this challenge. "
+                "Come back tomorrow to continue your streak.")
+        if (last is not None and last["date"] == today - timedelta(days=1)
+                and last["streak_day"] < duration):
+            streak_day, journey = last["streak_day"] + 1, last["journey"]
+        else:                      # first check-in, or a day was missed
+            streak_day = 1
+            journey = last["journey"] + 1 if last is not None else 1
+
+        cur = db.execute(
+            "INSERT INTO challenge_checkins (user_id, challenge_id, "
+            "checkin_date, streak_day, journey, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(user_id, challenge_id, checkin_date) DO NOTHING",
+            (user_id, challenge["id"], today.isoformat(), streak_day,
+             journey, models.now_iso()))
+        if cur.rowcount != 1:
+            raise ConflictError(
+                "You have already checked in today for this challenge. "
+                "Come back tomorrow to continue your streak.")
+
+        completed = streak_day >= duration
+        if completed:
+            db.execute(
+                "UPDATE user_challenges SET status = 'completed', "
+                "completed_at = ? WHERE user_id = ? AND challenge_id = ? "
+                "AND status = 'joined'",
+                (models.now_iso(), user_id, challenge["id"]))
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    row = _user_rows(db, user_id)[challenge["id"]]
+    entry = _entry(challenge, row, streak_info(
+        db, user_id, challenge, row["status"], today))
+    if completed:
+        message = ("Congratulations! You completed your %d-day challenge!"
+                   % duration)
+    else:
+        message = ("Great job! Day %d of %d completed. Come back tomorrow "
+                   "to continue your streak." % (streak_day, duration))
+    return {
+        "entry": entry,
+        "checkin": {"date": today.isoformat(), "streak_day": streak_day,
+                    "journey": journey},
+        "challenge_completed": completed,
+        "message": message,
+    }
 
 
-def _entry(challenge, row):
+def complete_challenge(db, user_id, challenge_ref, today=None):
+    """Backwards-compatible name for check_in (the old one-click
+    "Mark as completed" now records today's daily check-in)."""
+    return check_in(db, user_id, challenge_ref, today)
+
+
+# -------------------------------------------------------------- streaks ----
+
+def _last_checkin(db, user_id, challenge_id):
+    r = db.execute(
+        "SELECT checkin_date, streak_day, journey FROM challenge_checkins "
+        "WHERE user_id = ? AND challenge_id = ? "
+        "ORDER BY checkin_date DESC LIMIT 1",
+        (user_id, challenge_id)).fetchone()
+    if r is None:
+        return None
+    return {"date": date.fromisoformat(r["checkin_date"]),
+            "streak_day": r["streak_day"], "journey": r["journey"]}
+
+
+def streak_info(db, user_id, challenge, status, today=None):
+    """Seven-day progress for one joined challenge, derived from the stored
+    check-ins (so it survives restarts and can never drift).
+
+    state is one of:
+      not_started      joined, no check-in yet - today's check-in is open
+      checked_in_today today is done; next check-in tomorrow
+      ready            checked in yesterday; today's check-in is open
+      missed           a calendar day was missed; the streak is reset and
+                       the next check-in restarts at day 1
+      completed        the challenge is completed
+    """
+    today = today or server_today()
+    duration = challenge["duration_days"]
+    rows = db.execute(
+        "SELECT checkin_date, streak_day, journey FROM challenge_checkins "
+        "WHERE user_id = ? AND challenge_id = ? ORDER BY checkin_date",
+        (user_id, challenge["id"])).fetchall()
+    last = rows[-1] if rows else None
+    last_date = date.fromisoformat(last["checkin_date"]) if last else None
+
+    if status == "completed":
+        state = "completed"
+        current = last["streak_day"] if last else 0
+    elif last is None:
+        state, current = "not_started", 0
+    elif last_date >= today:
+        state, current = "checked_in_today", last["streak_day"]
+    elif last_date == today - timedelta(days=1):
+        state, current = "ready", last["streak_day"]
+    else:
+        state, current = "missed", 0
+
+    can_check_in = state in ("not_started", "ready", "missed")
+    if state == "completed":
+        next_date = None
+    elif state == "checked_in_today":
+        next_date = last_date + timedelta(days=1)
+    else:
+        next_date = today
+
+    # Day 1..duration: the dates of the current streak, then the dates the
+    # remaining days fall on if the streak continues without a gap.
+    if current:
+        start = last_date - timedelta(days=current - 1)
+    else:
+        start = today
+    days = [{"day": i,
+             "date": (start + timedelta(days=i - 1)).isoformat(),
+             "done": i <= current}
+            for i in range(1, duration + 1)]
+
+    return {
+        "duration_days": duration,
+        "current_streak": current,
+        "state": state,
+        "checked_in_today": last_date is not None and last_date >= today,
+        "can_check_in": can_check_in,
+        "today": today.isoformat(),
+        "next_checkin_date": next_date.isoformat() if next_date else None,
+        "last_checkin_date": last_date.isoformat() if last_date else None,
+        "total_checkins": len(rows),
+        "journeys_started": last["journey"] if last else 0,
+        # False only for challenges completed with the old one-click button
+        # (before daily check-ins existed); such data is kept as it was.
+        "completed_by_daily_streak": (state == "completed" and current
+                                      >= duration),
+        "days": days,
+        "self_reported": True,
+    }
+
+
+def _entry(challenge, row, streak=None):
     return {
         "challenge": challenge, "status": row["status"],
         "joined_at": row["joined_at"], "completed_at": row["completed_at"],
+        "streak": streak,
         "self_reported": True,
     }
 
@@ -123,8 +313,9 @@ def _entry(challenge, row):
 
 def compute_badges(db, user_id):
     """Badges are derived from stored data, so they can never get out of
-    sync. Each badge says whether it is based on self-reported or measured
-    data."""
+    sync or be awarded twice. Each badge says whether it is based on
+    self-reported or measured data. A challenge only counts as completed
+    after all of its consecutive daily check-ins (see check_in)."""
     completed = db.execute(
         "SELECT completed_at FROM user_challenges WHERE user_id = ? AND "
         "status = 'completed' ORDER BY completed_at", (user_id,)).fetchall()
@@ -176,12 +367,14 @@ def get_progress(db, user_id):
            WHERE uc.user_id = ? ORDER BY uc.joined_at, c.id""",
         (user_id,)).fetchall()
     joined, completed = [], []
+    today = server_today()
     for r in rows:
         challenge = {"id": r["cid"], "slug": r["slug"], "title": r["title"],
                      "description": r["description"],
                      "related_item": r["related_item"],
                      "duration_days": r["duration_days"]}
-        entry = _entry(challenge, r)
+        entry = _entry(challenge, r, streak_info(
+            db, user_id, challenge, r["status"], today))
         (completed if r["status"] == "completed" else joined).append(entry)
     return {
         "user_id": user_id,

@@ -402,6 +402,38 @@ html.pt-views .pt-challenge-joined::before{background:var(--ph-accent)}
 html.pt-views .pt-challenge-completed::before{background:linear-gradient(180deg,#b5dcc0,#7fae8f);box-shadow:0 0 10px rgba(141,187,156,.5)}
 html.pt-views .pt-challenge-completed{background:linear-gradient(90deg, rgba(141,187,156,.06), transparent 60%)}
 html.pt-views .pt-challenge b{font-size:1.02rem}
+/* Daily streak tracker (7 check-ins) */
+.pt-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.pt-streak{margin:14px 0 4px;padding:14px 16px;border:1px solid var(--ph-line);border-radius:12px;background:rgba(255,255,255,.02)}
+.pt-streak-top{display:flex;justify-content:space-between;align-items:baseline;gap:6px 14px;flex-wrap:wrap;margin:0 0 10px}
+.pt-streak-top p{margin:0;font-size:.86rem;color:var(--ph-mu)}
+html.pt-views .pt-streak-count b{font-family:var(--ph-serif);font-weight:500;font-size:1.25rem;color:var(--ph-ink);margin-right:4px}
+html.pt-views .pt-streak-next b{font-size:.86rem;font-weight:650;color:var(--ph-accent-strong)}
+.pt-streak-days{list-style:none;margin:12px 0 0;padding:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:6px}
+.pt-day{display:flex;flex-direction:column;align-items:center;gap:5px;text-align:center}
+.pt-day-mark{
+  width:34px;height:34px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-size:.82rem;font-weight:700;color:var(--ph-mu);border:1px dashed var(--ph-line-strong);background:rgba(255,255,255,.02)
+}
+.pt-day-label{font-size:.7rem;color:var(--ph-mu);letter-spacing:.02em}
+.pt-day-done .pt-day-mark{
+  color:#0b120f;border:1px solid transparent;background:linear-gradient(160deg,#c3e5cd,#7fae8f);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.5), 0 0 0 3px rgba(141,187,156,.12)
+}
+.pt-day-done .pt-day-label{color:var(--ph-accent-strong)}
+.pt-day-next .pt-day-mark{color:var(--ph-accent-strong);border:1px solid var(--ph-accent);box-shadow:0 0 0 3px rgba(141,187,156,.14)}
+.pt-streak-status{margin:12px 0 0;font-size:.88rem;color:var(--ph-ink)}
+.pt-streak-missed .pt-streak-status{color:var(--ph-warn)}
+.pt-streak-completed .pt-streak-status{color:var(--ph-accent-strong);font-weight:600}
+/* In-app check-in reminder (ID bar) */
+.pt-reminder{margin:0 0 10px;padding:10px 14px;border-radius:10px;border:1px solid rgba(141,187,156,.35);background:rgba(141,187,156,.08);color:var(--ph-ink);font-size:.88rem}
+.pt-reminder[hidden]{display:none}
+.pt-reminder b{color:var(--ph-accent-strong);margin-right:4px}
+.pt-reminder a{color:var(--ph-accent-strong);font-weight:650}
+@media (max-width:420px){
+  .pt-day-mark{width:28px;height:28px;font-size:.74rem}
+  .pt-day-label{font-size:.62rem}
+}
 /* Badges: understated medals */
 html.pt-views .pt-chips{gap:12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr))}
 html.pt-views .pt-chip{

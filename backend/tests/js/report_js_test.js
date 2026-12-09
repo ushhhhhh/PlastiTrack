@@ -129,6 +129,29 @@ test("one saved week: real figures, honest 'not enough history', print mode on/o
   assert.match(text, /not a certified environmental assessment/);
 });
 
+/* A challenge completes only after 7 consecutive daily check-ins: write the
+   six earlier days straight into the server's SQLite file, then make
+   today's (7th) check-in through the real API. */
+async function completeWithDailyCheckins(userId, challengeId) {
+  const { execFileSync } = require("child_process");
+  const list = await api("GET", "/api/challenges?user_id=" + userId);
+  const today = list.challenges.find((c) => c.id === challengeId).streak.today;
+  const day = (k) => { const d = new Date(today + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + k);
+                       return d.toISOString().slice(0, 10); };
+  const code = [
+    "import sqlite3, sys, json",
+    "c = sqlite3.connect(sys.argv[1])",
+    "for i, d in enumerate(json.loads(sys.argv[4])):",
+    "    c.execute(\"INSERT INTO challenge_checkins (user_id, challenge_id, checkin_date, streak_day, journey, created_at)"
+      + " VALUES (?, ?, ?, ?, 1, 'seed')\", (sys.argv[2], int(sys.argv[3]), d, i + 1))",
+    "c.commit()",
+  ].join("\n");
+  execFileSync(process.env.PT_PYTHON, ["-c", code, process.env.PT_DB, userId, String(challengeId),
+                                       JSON.stringify([-6, -5, -4, -3, -2, -1].map(day))]);
+  const done = await api("POST", "/api/challenges/checkin", { user_id: userId, challenge_id: challengeId });
+  assert.strictEqual(done.challenge_completed, true);
+}
+
 test("full history: comparison, chart, passport split, campus rank match the API", async () => {
   const id = freshId();
   const teamName = "Report Team " + freshId("t");
@@ -139,7 +162,7 @@ test("full history: comparison, chart, passport split, campus rank match the API
   await saveViaUi(p, DEFAULTS);
   await saveViaUi(p, LOWER);
   await api("POST", "/api/challenges/join", { user_id: id, challenge_id: 1 });
-  await api("POST", "/api/challenges/complete", { user_id: id, challenge_id: 1 });
+  await completeWithDailyCheckins(id, 1);
   await generate(p);
   const text = report(p);
 

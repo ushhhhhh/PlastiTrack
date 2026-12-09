@@ -365,6 +365,86 @@
 
   var challengeMsg = { text: "", kind: null };
 
+  /* "YYYY-MM-DD" (a server calendar day) -> "Thu, 10 Dec". Built from the
+     parts, so the browser's time zone can never shift it by a day. */
+  function fmtDay(ymd, today) {
+    if (!ymd) { return "–"; }
+    var p = String(ymd).split("-");
+    var d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+    if (isNaN(d.getTime())) { return String(ymd); }
+    if (today) {
+      var t = String(today).split("-");
+      var diff = Math.round((d - new Date(Number(t[0]), Number(t[1]) - 1, Number(t[2]))) / 86400000);
+      if (diff === 0) { return "Today"; }
+      if (diff === 1) { return "Tomorrow"; }
+    }
+    return d.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" });
+  }
+
+  /* One sentence for the current streak state (server-computed). */
+  function streakStatusText(st) {
+    var n = st.duration_days;
+    switch (st.state) {
+      case "not_started":
+        return "Today's check-in is ready. Mark Day 1 once you have kept the challenge today.";
+      case "ready":
+        return "Welcome back! Your next daily check-in is ready (Day " + (st.current_streak + 1) + " of " + n + ").";
+      case "checked_in_today":
+        return "Day " + st.current_streak + " of " + n + " completed today. Come back tomorrow to continue your streak.";
+      case "missed":
+        return "You missed a day, so your streak has reset. Your earlier check-ins stay in your history. " +
+               "Check in today to restart at Day 1.";
+      case "completed":
+        return st.completed_by_daily_streak
+          ? "Congratulations! You completed your " + n + "-day challenge!"
+          : "Completed with the earlier one-click button (before daily check-ins).";
+      default:
+        return "";
+    }
+  }
+
+  /* Seven-day tracker: day cells, streak count, progress bar, next date. */
+  function streakTracker(st) {
+    var n = st.duration_days, done = st.current_streak;
+    var box = el("div", "pt-streak pt-streak-" + st.state);
+    var top = el("div", "pt-streak-top");
+    var count = el("p", "pt-streak-count");
+    append(count, el("b", null, done + "/" + n), " days · current streak");
+    var next = el("p", "pt-streak-next");
+    if (st.state === "completed") {
+      append(next, "All " + n + " days done");
+    } else if (st.can_check_in) {
+      append(next, "Check-in open: ", el("b", null, "today"));
+    } else {
+      append(next, "Next check-in: ", el("b", null, fmtDay(st.next_checkin_date, st.today)));
+    }
+    append(top, count, next);
+
+    var track = el("div", "pt-progress-track");
+    track.setAttribute("role", "progressbar");
+    track.setAttribute("aria-valuemin", "0");
+    track.setAttribute("aria-valuemax", String(n));
+    track.setAttribute("aria-valuenow", String(done));
+    track.setAttribute("aria-label", "Daily streak: " + done + " of " + n + " days");
+    var fill = el("div", "pt-progress-fill");
+    fill.style.width = (n ? Math.round(done / n * 100) : 0) + "%";
+    append(track, fill);
+
+    var list = el("ol", "pt-streak-days");
+    list.setAttribute("aria-label", "Daily check-ins");
+    (st.days || []).forEach(function (d) {
+      var isNext = !d.done && st.can_check_in && d.day === done + 1;
+      var li = el("li", "pt-day" + (d.done ? " pt-day-done" : isNext ? " pt-day-next" : ""));
+      var mark = el("span", "pt-day-mark", d.done ? "✓" : String(d.day));
+      mark.setAttribute("aria-hidden", "true");
+      append(li, mark, el("span", "pt-day-label", "Day " + d.day),
+             el("span", "pt-sr", d.done ? " – checked in" : isNext ? " – ready today" : " – pending"));
+      append(list, li);
+    });
+
+    return append(box, top, track, list, el("p", "pt-streak-status", streakStatusText(st)));
+  }
+
   function challengeCard(c, userId) {
     var card = el("div", "alt pt-challenge" + (userId && c.status ? " pt-challenge-" + c.status : ""));
     var head = el("div", "pt-challenge-head");
@@ -376,14 +456,20 @@
     append(card, head, el("div", null, c.description));
     var itemName = itemNames()[c.related_item];
     append(card, el("small", null,
-      (itemName ? "Replaces: " + itemName + " · " : "") + c.duration_days + " days"));
+      (itemName ? "Replaces: " + itemName + " · " : "") + c.duration_days + " days · one check-in per day"));
+
+    if (userId && c.streak) { append(card, streakTracker(c.streak)); }
 
     if (userId) {
       var actions = el("div", "pt-actions");
       if (c.status === "not_joined") {
         actions.appendChild(challengeButton("Join challenge", userId, c, "join"));
+      } else if (c.status === "joined" && c.streak && c.streak.can_check_in) {
+        actions.appendChild(challengeButton(
+          "Check in for today (Day " + (c.streak.state === "ready" ? c.streak.current_streak + 1 : 1) + ")",
+          userId, c, "checkin"));
       } else if (c.status === "joined") {
-        actions.appendChild(challengeButton("Mark as completed", userId, c, "complete"));
+        append(actions, el("small", null, "Today's check-in is done (self-reported)."));
       } else if (c.status === "completed") {
         append(actions, el("small", null, "Completed on " + fmtDate(c.completed_at) + " (self-reported)."));
       }
@@ -396,12 +482,13 @@
     var button = el("button", "pt-btn", label);
     button.type = "button";
     button.addEventListener("click", function () {
-      button.disabled = true;
-      var call = action === "join" ? API.joinChallenge : API.completeChallenge;
-      call(userId, c.id).then(function () {
+      if (button.disabled) { return; }
+      button.disabled = true;           // no double submits; server also rejects
+      var call = action === "join" ? API.joinChallenge : API.checkInChallenge;
+      call(userId, c.id).then(function (data) {
         challengeMsg = action === "join"
-          ? { text: "Joined \"" + c.title + "\". Mark it as completed when you have done it.", kind: "success" }
-          : { text: "Marked \"" + c.title + "\" as completed (self-reported). This earns badges but does not change your measured footprint.", kind: "success" };
+          ? { text: "Joined \"" + c.title + "\". Your " + c.duration_days + "-day journey starts with today's check-in.", kind: "success" }
+          : { text: data.message + " (Self-reported: earns badges, does not change your measured footprint.)", kind: "success" };
         refreshUser();
       }).catch(function (err) {
         challengeMsg = { text: errorText(err), kind: "error" };
@@ -409,6 +496,26 @@
       });
     });
     return button;
+  }
+
+  /* In-app reminder in the ID bar (shown on every page except Home) when a
+     joined challenge has today's check-in open. No background or push
+     notifications: it only appears while PlastiTrack is open. */
+  function updateCheckinReminder(userId, challenges) {
+    var box = $("pt-checkin-reminder");
+    if (!box) { return; }
+    var open = userId ? challenges.filter(function (c) {
+      return c.status === "joined" && c.streak && c.streak.can_check_in;
+    }) : [];
+    clear(box);
+    if (!open.length) { box.hidden = true; return; }
+    var welcome = open.some(function (c) { return c.streak.state === "ready"; });
+    var link = el("a", null, "Go to Eco Challenges");
+    link.href = "#challenges";
+    append(box,
+      el("b", null, welcome ? "Welcome back! Your next daily check-in is ready." : "Today's check-in is waiting."),
+      " " + open.map(function (c) { return c.title; }).join("; ") + ". ", link);
+    box.hidden = false;
   }
 
   /* Progress summary from the real challenge statuses (no extra request). */
@@ -444,6 +551,7 @@
         append(box, msg);
         challengeMsg = { text: "", kind: null };
       }
+      updateCheckinReminder(userId, data.challenges);
       if (!userId) { append(box, note("Choose an ID above to join challenges.")); }
       else { append(box, challengeProgress(data.challenges)); }
       data.challenges.forEach(function (c) { append(box, challengeCard(c, userId)); });
@@ -456,7 +564,7 @@
     if (!userId) { showIn(box, note("Choose an ID to see your badges.")); return; }
     API.getProgress(userId).then(forUser(userId, function (data) {
       if (!data.badges.length) {
-        showIn(box, note("No badges yet. Complete a challenge, or save three weeks, to earn one."));
+        showIn(box, note("No badges yet. Finish a 7-day challenge, or save three weeks, to earn one."));
         return;
       }
       var chips = el("div", "pt-chips");
@@ -467,7 +575,7 @@
                  " · earned " + fmtDate(b.earned_at)));
         append(chips, chip);
       });
-      showIn(box, chips, note("\"Self-reported\" badges come from challenges you marked as done. " +
+      showIn(box, chips, note("\"Self-reported\" badges come from challenges you completed with 7 daily check-ins. " +
         "\"Measured\" badges come from your saved footprints."));
     })).catch(function (err) { showIn(box, note("Badges unavailable: " + errorText(err))); });
   }

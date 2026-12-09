@@ -10,22 +10,35 @@ import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
+from unittest import mock
 
 from backend.app import create_app
 from backend.database import get_db
-from backend.services import footprint_service
+from backend.services import challenge_service, footprint_service
 
 DEFAULTS = {"bottle": 7, "bag": 5, "straw": 3, "cutlery": 2, "box": 2,
             "cup": 4, "wrap": 6}                       # 211.5 g/week
 LOWER = {"bottle": 2, "bag": 1, "cup": 1}              #  40   g/week
 HIGHER = dict(DEFAULTS, bottle=20)                     # 367.5 g/week
 
+# Simulated server clock for daily check-ins: day 0 = 2026-03-02 (noon UTC).
+DAY0 = datetime(2026, 3, 2, 12, 0, tzinfo=timezone.utc)
+
+
+def on_day(n):
+    """Pretend the server's clock is on day n (used for check-ins)."""
+    return mock.patch.object(challenge_service, "_now_utc",
+                             return_value=DAY0 + timedelta(days=n))
+
 
 class ApiTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
         self.db_path = os.path.join(self.tmp, "test.db")
-        self.app = create_app({"TESTING": True, "DATABASE": self.db_path})
+        # Fixed UTC calendar days, so tests do not depend on the machine's
+        # time zone.
+        self.app = create_app({"TESTING": True, "DATABASE": self.db_path,
+                               "CHECKIN_UTC_OFFSET_MINUTES": 0})
         self.client = self.app.test_client()
 
     def tearDown(self):
@@ -45,14 +58,33 @@ class ApiTestCase(unittest.TestCase):
                 get_db(), user, quantities,
                 recorded_at=when.isoformat(timespec="seconds"))
 
-    def join_and_complete(self, user, challenge):
-        self.assertIn(self.client.post("/api/challenges/join", json={
-            "user_id": user, "challenge_id": challenge}).status_code,
-            (200, 201))
-        r = self.client.post("/api/challenges/complete", json={
+    def join(self, user, challenge):
+        r = self.client.post("/api/challenges/join", json={
             "user_id": user, "challenge_id": challenge})
-        self.assertEqual(r.status_code, 200, r.get_json())
+        self.assertIn(r.status_code, (200, 201), r.get_json())
         return r.get_json()
+
+    def checkin(self, user, challenge, day, status=201):
+        with on_day(day):
+            r = self.client.post("/api/challenges/checkin", json={
+                "user_id": user, "challenge_id": challenge})
+        self.assertEqual(r.status_code, status, r.get_json())
+        return r.get_json()
+
+    def streak(self, user, challenge, day):
+        with on_day(day):
+            body = self.client.get(
+                "/api/challenges?user_id=%s" % user).get_json()
+        return next(c for c in body["challenges"]
+                    if c["id"] == challenge)["streak"]
+
+    def join_and_complete(self, user, challenge, first_day=0):
+        """Join, then check in on 7 consecutive days (completes it)."""
+        self.join(user, challenge)
+        for d in range(7):
+            body = self.checkin(user, challenge, first_day + d)
+        self.assertTrue(body["challenge_completed"], body)
+        return body
 
     def make_team(self, name):
         r = self.client.post("/api/campus/teams", json={"name": name})
@@ -272,14 +304,20 @@ class ChallengeTests(ApiTestCase):
         body = self.client.get("/api/challenges?user_id=riya_22").get_json()
         self.assertEqual(body["challenges"][0]["status"], "joined")
         self.assertEqual(body["challenges"][1]["status"], "not_joined")
+        self.assertIsNone(body["challenges"][1]["streak"])
 
-        r = self.client.post("/api/challenges/complete",
-                             json={"user_id": "riya_22", "challenge_id": 1})
+        # The old /complete endpoint still works, but now records only
+        # today's check-in (day 1) - it no longer completes in one click.
+        with on_day(0):
+            r = self.client.post("/api/challenges/complete",
+                                 json={"user_id": "riya_22",
+                                       "challenge_id": 1})
         self.assertEqual(r.status_code, 200)
-        self.assertEqual(r.get_json()["entry"]["status"], "completed")
-        self.assertEqual([b["code"] for b in r.get_json()["badges"]],
-                         ["first-step"])
-
+        body = r.get_json()
+        self.assertEqual(body["entry"]["status"], "joined")
+        self.assertEqual(body["checkin"]["streak_day"], 1)
+        self.assertEqual(body["badges"], [])
+        self.assertEqual(body["completed_count"], 0)
     def test_join_by_slug(self):
         r = self.client.post("/api/challenges/join", json={
             "user_id": "riya_22", "challenge_id": "reusable-shopping-bag"})
@@ -287,24 +325,32 @@ class ChallengeTests(ApiTestCase):
         self.assertEqual(r.get_json()["challenge"]["id"], 2)
 
     def test_complete_errors(self):
-        # Not joined yet -> 409
-        r = self.client.post("/api/challenges/complete",
-                             json={"user_id": "riya_22", "challenge_id": 1})
-        self.assertEqual(r.status_code, 409)
+        # Not joined yet -> 409 (both endpoints)
+        for path in ("/api/challenges/complete", "/api/challenges/checkin"):
+            r = self.client.post(path, json={"user_id": "riya_22",
+                                             "challenge_id": 1})
+            self.assertEqual(r.status_code, 409)
         self.join_and_complete("riya_22", 1)
-        # Completed twice -> 409; re-joining a completed one -> 409
-        self.assertEqual(self.client.post("/api/challenges/complete", json={
-            "user_id": "riya_22", "challenge_id": 1}).status_code, 409)
+        # Completed -> further check-ins 409; re-joining a completed one 409
+        self.checkin("riya_22", 1, 7, status=409)
+        with on_day(7):
+            self.assertEqual(self.client.post(
+                "/api/challenges/complete", json={
+                    "user_id": "riya_22", "challenge_id": 1}).status_code,
+                409)
         self.assertEqual(self.client.post("/api/challenges/join", json={
             "user_id": "riya_22", "challenge_id": 1}).status_code, 409)
         # Unknown challenge -> 404; missing fields -> 400
         self.assertEqual(self.client.post("/api/challenges/join", json={
             "user_id": "riya_22", "challenge_id": 99}).status_code, 404)
+        self.assertEqual(self.client.post("/api/challenges/checkin", json={
+            "user_id": "riya_22", "challenge_id": 99}).status_code, 404)
         self.assertEqual(self.client.post("/api/challenges/join", json={
             "user_id": "riya_22"}).status_code, 400)
         self.assertEqual(self.client.post("/api/challenges/join", json={
             "challenge_id": 1}).status_code, 400)
-
+        self.assertEqual(self.client.post("/api/challenges/checkin", json={
+            "challenge_id": 1}).status_code, 400)
     def test_badges_and_progress(self):
         for cid in range(1, 6):
             self.join_and_complete("riya_22", cid)
@@ -336,6 +382,253 @@ class ChallengeTests(ApiTestCase):
         after = self.client.get(
             "/api/passport?user_id=riya_22").get_json()["measured_footprint"]
         self.assertEqual(before, after)
+
+
+class DailyStreakTests(ApiTestCase):
+    """Seven-day daily check-in journeys (self-reported)."""
+
+    def rows(self, user, challenge):
+        conn = sqlite3.connect(self.db_path)
+        try:
+            return conn.execute(
+                "SELECT checkin_date, streak_day, journey FROM "
+                "challenge_checkins WHERE user_id = ? AND challenge_id = ? "
+                "ORDER BY checkin_date", (user, challenge)).fetchall()
+        finally:
+            conn.close()
+
+    def badges(self, user):
+        return [b["code"] for b in self.client.get(
+            "/api/challenges/progress?user_id=%s" % user).get_json()
+            ["badges"]]
+
+    def test_join_starts_journey_without_badge(self):
+        entry = self.join("riya_22", 1)
+        self.assertEqual(entry["status"], "joined")
+        st = self.streak("riya_22", 1, 0)
+        self.assertEqual((st["state"], st["current_streak"],
+                          st["can_check_in"], st["duration_days"]),
+                         ("not_started", 0, True, 7))
+        self.assertEqual(st["next_checkin_date"], "2026-03-02")
+        self.assertEqual(len(st["days"]), 7)
+        self.assertFalse(any(d["done"] for d in st["days"]))
+        self.assertEqual(self.badges("riya_22"), [])
+
+    def test_first_checkin(self):
+        self.join("riya_22", 1)
+        body = self.checkin("riya_22", 1, 0)
+        self.assertEqual(body["checkin"], {"date": "2026-03-02",
+                                           "streak_day": 1, "journey": 1})
+        self.assertFalse(body["challenge_completed"])
+        self.assertEqual(body["message"], "Great job! Day 1 of 7 completed. "
+                         "Come back tomorrow to continue your streak.")
+        st = body["entry"]["streak"]
+        self.assertEqual((st["state"], st["current_streak"],
+                          st["checked_in_today"], st["can_check_in"]),
+                         ("checked_in_today", 1, True, False))
+        self.assertEqual(st["next_checkin_date"], "2026-03-03")
+        self.assertEqual([d["done"] for d in st["days"]],
+                         [True] + [False] * 6)
+        self.assertEqual(body["badges"], [])
+        self.assertIn("self-reported", body["note"])
+
+    def test_next_day_checkin(self):
+        self.join("riya_22", 1)
+        self.checkin("riya_22", 1, 0)
+        st = self.streak("riya_22", 1, 1)          # user returns next day
+        self.assertEqual((st["state"], st["current_streak"],
+                          st["can_check_in"]), ("ready", 1, True))
+        self.assertEqual(st["next_checkin_date"], "2026-03-03")
+        body = self.checkin("riya_22", 1, 1)
+        self.assertEqual(body["checkin"]["streak_day"], 2)
+        self.assertIn("Day 2 of 7", body["message"])
+
+    def test_same_day_checkins_rejected(self):
+        self.join("riya_22", 1)
+        self.checkin("riya_22", 1, 0)
+        second = self.checkin("riya_22", 1, 0, status=409)
+        self.assertIn("already checked in today", second["error"])
+        with on_day(0):                    # old endpoint is guarded too
+            self.assertEqual(self.client.post("/api/challenges/complete",
+                             json={"user_id": "riya_22",
+                                   "challenge_id": 1}).status_code, 409)
+        self.assertEqual(len(self.rows("riya_22", 1)), 1)
+        # Later on the same calendar day (23:59 local) is still "today".
+        with mock.patch.object(challenge_service, "_now_utc",
+                               return_value=DAY0.replace(hour=23,
+                                                         minute=59)):
+            self.assertEqual(self.client.post("/api/challenges/checkin",
+                             json={"user_id": "riya_22",
+                                   "challenge_id": 1}).status_code, 409)
+
+    def test_database_enforces_one_checkin_per_day(self):
+        self.join("riya_22", 1)
+        self.checkin("riya_22", 1, 0)
+        conn = sqlite3.connect(self.db_path)
+        try:
+            with self.assertRaises(sqlite3.IntegrityError):
+                conn.execute(
+                    "INSERT INTO challenge_checkins (user_id, challenge_id,"
+                    " checkin_date, streak_day, journey, created_at) "
+                    "VALUES ('riya_22', 1, '2026-03-02', 2, 1, 'x')")
+        finally:
+            conn.close()
+
+    def test_streak_progression_day1_to_day7(self):
+        self.join("riya_22", 1)
+        for d in range(7):
+            body = self.checkin("riya_22", 1, d)
+            st = body["entry"]["streak"]
+            self.assertEqual(body["checkin"]["streak_day"], d + 1)
+            self.assertEqual(st["current_streak"], d + 1)
+            self.assertEqual(sum(x["done"] for x in st["days"]), d + 1)
+            self.assertEqual(body["challenge_completed"], d == 6)
+        self.assertEqual(body["message"],
+                         "Congratulations! You completed your 7-day "
+                         "challenge!")
+        self.assertEqual(body["entry"]["status"], "completed")
+        st = body["entry"]["streak"]
+        self.assertEqual((st["state"], st["can_check_in"],
+                          st["next_checkin_date"],
+                          st["completed_by_daily_streak"]),
+                         ("completed", False, None, True))
+        self.assertEqual(st["days"][0]["date"], "2026-03-02")
+        self.assertEqual(st["days"][6]["date"], "2026-03-08")
+
+    def test_missed_day_resets_streak_and_keeps_history(self):
+        self.join("riya_22", 1)
+        for d in range(5):                        # days 1-5 done
+            self.checkin("riya_22", 1, d)
+        st = self.streak("riya_22", 1, 6)          # day index 5 missed
+        self.assertEqual((st["state"], st["current_streak"],
+                          st["can_check_in"]), ("missed", 0, True))
+        self.assertEqual(st["total_checkins"], 5)
+        body = self.checkin("riya_22", 1, 6)       # restart
+        self.assertEqual(body["checkin"]["streak_day"], 1)
+        self.assertEqual(body["checkin"]["journey"], 2)
+        self.assertEqual(body["entry"]["status"], "joined")
+        rows = self.rows("riya_22", 1)
+        self.assertEqual(len(rows), 6)             # history kept
+        self.assertEqual([r[2] for r in rows], [1] * 5 + [2])
+        # The missed day is not counted: 7 more consecutive days needed.
+        for d in range(7, 12):
+            self.checkin("riya_22", 1, d)
+        self.assertEqual(self.badges("riya_22"), [])
+        body = self.checkin("riya_22", 1, 12)
+        self.assertTrue(body["challenge_completed"])
+        self.assertEqual(body["entry"]["streak"]["journeys_started"], 2)
+
+    def test_badge_only_after_seven_consecutive_days(self):
+        self.join("riya_22", 1)
+        self.assertEqual(self.badges("riya_22"), [])       # joined only
+        for d in range(6):
+            body = self.checkin("riya_22", 1, d)
+            self.assertEqual(body["badges"], [], "day %d" % (d + 1))
+            self.assertEqual(self.badges("riya_22"), [])
+        body = self.checkin("riya_22", 1, 6)
+        self.assertEqual([b["code"] for b in body["badges"]],
+                         ["first-step"])
+        self.assertEqual(body["badges"][0]["basis"], "self_reported")
+
+    def test_no_duplicate_badges(self):
+        self.join_and_complete("riya_22", 1)
+        self.checkin("riya_22", 1, 7, status=409)
+        self.checkin("riya_22", 1, 8, status=409)
+        self.assertEqual(self.badges("riya_22"), ["first-step"])
+        self.join_and_complete("riya_22", 2, first_day=10)
+        self.join_and_complete("riya_22", 3, first_day=10)
+        self.assertEqual(self.badges("riya_22"),
+                         ["first-step", "habit-builder"])
+        self.checkin("riya_22", 3, 17, status=409)
+        self.assertEqual(self.badges("riya_22"),
+                         ["first-step", "habit-builder"])
+
+    def test_completed_challenge_rejects_checkins(self):
+        self.join_and_complete("riya_22", 1)
+        r = self.checkin("riya_22", 1, 7, status=409)
+        self.assertIn("already completed", r["error"])
+        self.assertEqual(len(self.rows("riya_22", 1)), 7)
+        st = self.streak("riya_22", 1, 30)
+        self.assertEqual((st["state"], st["can_check_in"]),
+                         ("completed", False))
+
+    def test_users_have_independent_streaks(self):
+        self.join("riya_22", 1)
+        self.join("dev_01", 1)
+        for d in range(3):
+            self.checkin("riya_22", 1, d)
+        self.checkin("dev_01", 1, 2)               # dev starts on day 3
+        self.assertEqual(self.streak("riya_22", 1, 2)["current_streak"], 3)
+        self.assertEqual(self.streak("dev_01", 1, 2)["current_streak"], 1)
+        # Same challenge, same day, different users: both allowed.
+        self.checkin("riya_22", 1, 3)
+        self.checkin("dev_01", 1, 3)
+        # Different challenges of one user are also independent.
+        self.join("riya_22", 2)
+        self.checkin("riya_22", 2, 3)
+        self.assertEqual(self.streak("riya_22", 2, 3)["current_streak"], 1)
+        self.assertEqual(self.streak("riya_22", 1, 3)["current_streak"], 4)
+
+    def test_clock_going_backwards_cannot_add_checkins(self):
+        self.join("riya_22", 1)
+        self.checkin("riya_22", 1, 3)
+        self.checkin("riya_22", 1, 2, status=409)
+
+    def test_sample_ids_cannot_check_in(self):
+        self.assertEqual(self.client.post("/api/challenges/checkin", json={
+            "user_id": "sample_x", "challenge_id": 1}).status_code, 400)
+
+    def test_checkins_never_change_measured_data_or_campus(self):
+        team = self.make_team("Streakers")
+        self.join_team("riya_22", team)
+        self.save_at("riya_22", DEFAULTS, DAY0 - timedelta(days=14))
+        self.save_at("riya_22", LOWER, DAY0 - timedelta(days=7))
+        passport = self.client.get("/api/passport?user_id=riya_22")
+        before_fp = passport.get_json()["measured_footprint"]
+        before_board = self.client.get(
+            "/api/campus/leaderboard").get_json()["leaderboard"]
+        self.join("riya_22", 1)
+        self.checkin("riya_22", 1, 0)
+        self.assertEqual(self.client.get(
+            "/api/passport?user_id=riya_22").get_json()
+            ["self_reported_actions"]["completed_challenges"], 0)
+        for d in range(1, 7):
+            self.checkin("riya_22", 1, d)
+        after = self.client.get("/api/passport?user_id=riya_22").get_json()
+        self.assertEqual(after["measured_footprint"], before_fp)
+        self.assertEqual(after["self_reported_actions"]
+                         ["completed_challenges"], 1)
+        # Ranking and every measured figure are unchanged; only the
+        # separately labelled self-reported count goes up.
+        after_board = self.client.get(
+            "/api/campus/leaderboard").get_json()["leaderboard"]
+        strip = lambda board: [  # noqa: E731
+            {k: v for k, v in e.items()
+             if k != "self_reported_challenges_completed"} for e in board]
+        self.assertEqual(strip(after_board), strip(before_board))
+        self.assertEqual(after_board[0]["average_reduction_percent"],
+                         before_board[0]["average_reduction_percent"])
+        summary = self.client.get("/api/campus/summary").get_json()
+        self.assertEqual(summary["totals"]
+                         ["self_reported_challenges_completed"], 1)
+
+
+class CalendarDayPolicyTests(unittest.TestCase):
+    def test_fixed_offset_policy(self):
+        app = create_app({"TESTING": True, "DATABASE": os.path.join(
+            tempfile.mkdtemp(), "t.db"), "CHECKIN_UTC_OFFSET_MINUTES": 330})
+        late = datetime(2026, 3, 2, 19, 0, tzinfo=timezone.utc)  # 00:30 IST
+        with app.app_context(), mock.patch.object(
+                challenge_service, "_now_utc", return_value=late):
+            self.assertEqual(challenge_service.server_today().isoformat(),
+                             "2026-03-03")
+
+    def test_default_is_server_local_day(self):
+        app = create_app({"TESTING": True, "DATABASE": os.path.join(
+            tempfile.mkdtemp(), "t.db")})
+        with app.app_context():
+            self.assertEqual(challenge_service.server_today(),
+                             datetime.now().astimezone().date())
 
 
 class PassportTests(ApiTestCase):
