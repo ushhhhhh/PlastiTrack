@@ -366,7 +366,7 @@
   var challengeMsg = { text: "", kind: null };
 
   function challengeCard(c, userId) {
-    var card = el("div", "alt");
+    var card = el("div", "alt pt-challenge" + (userId && c.status ? " pt-challenge-" + c.status : ""));
     var head = el("div", "pt-challenge-head");
     var stateLabel = { not_joined: "Not joined", joined: "In progress", completed: "Completed" };
     append(head, el("b", null, c.title));
@@ -411,6 +411,27 @@
     return button;
   }
 
+  /* Progress summary from the real challenge statuses (no extra request). */
+  function challengeProgress(challenges) {
+    var total = challenges.length;
+    var done = challenges.filter(function (c) { return c.status === "completed"; }).length;
+    var active = challenges.filter(function (c) { return c.status === "joined"; }).length;
+    var wrap = el("div", "pt-progress");
+    var text = el("p", "pt-progress-text");
+    append(text, el("b", null, done + " of " + total),
+           " challenges completed" + (active ? " · " + active + " in progress" : "") + " (self-reported)");
+    var track = el("div", "pt-progress-track");
+    track.setAttribute("role", "progressbar");
+    track.setAttribute("aria-valuemin", "0");
+    track.setAttribute("aria-valuemax", String(total));
+    track.setAttribute("aria-valuenow", String(done));
+    track.setAttribute("aria-label", "Challenges completed");
+    var fill = el("div", "pt-progress-fill");
+    fill.style.width = (total ? Math.round(done / total * 100) : 0) + "%";
+    append(track, fill);
+    return append(wrap, text, track);
+  }
+
   function loadChallenges(userId) {
     var box = $("pt-challenge-list");
     if (!box) { return; }
@@ -424,6 +445,7 @@
         challengeMsg = { text: "", kind: null };
       }
       if (!userId) { append(box, note("Choose an ID above to join challenges.")); }
+      else { append(box, challengeProgress(data.challenges)); }
       data.challenges.forEach(function (c) { append(box, challengeCard(c, userId)); });
     }).catch(function (err) { showIn(box, note("Challenges unavailable: " + errorText(err))); });
   }
@@ -439,7 +461,7 @@
       }
       var chips = el("div", "pt-chips");
       data.badges.forEach(function (b) {
-        var chip = el("div", "pt-chip");
+        var chip = el("div", "pt-chip pt-chip-" + (b.basis === "measured" ? "measured" : "self"));
         append(chip, el("b", null, b.name), el("span", null, b.description),
                el("small", null, " " + (b.basis === "measured" ? "Measured" : "Self-reported") +
                  " · earned " + fmtDate(b.earned_at)));

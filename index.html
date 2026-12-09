@@ -16,19 +16,32 @@
   <div class="brand-wrap">
     <h1>Plasti<span>Track</span></h1>
     <div class="brand-badge">Impact score</div>
+    <button type="button" id="pt-menu-btn" class="pt-menu-btn" aria-expanded="false" aria-controls="pt-nav" aria-label="Open menu">
+      <span class="pt-menu-label">Menu</span>
+      <span class="pt-burger" aria-hidden="true"><span></span><span></span><span></span></span>
+    </button>
   </div>
   <p>Measure your single-use plastic impact and discover smarter swaps that cut waste faster.</p>
 </header>
 
-<!-- Page navigation. nav.js shows one view at a time; without it every view is shown in order. -->
-<nav class="pt-nav" aria-label="PlastiTrack pages">
-  <a id="pt-nav-home" href="#home">Home</a>
-  <a id="pt-nav-calculator" href="#calculator">Footprint Calculator</a>
-  <a id="pt-nav-dashboard" href="#dashboard">My Dashboard</a>
-  <a id="pt-nav-challenges" href="#challenges">Eco Challenges</a>
-  <a id="pt-nav-passport" href="#passport">Impact Passport</a>
-  <a id="pt-nav-campus" href="#campus">Campus Community</a>
-  <a id="pt-nav-report" href="#report">Sustainability Report</a>
+<!-- Page navigation: a slide-out panel opened by the menu button (nav.js).
+     Without JavaScript it is shown as a plain list of links. -->
+<div id="pt-nav-backdrop" class="pt-nav-backdrop" hidden></div>
+<nav id="pt-nav" class="pt-nav" aria-label="PlastiTrack pages">
+  <div class="pt-nav-head">
+    <span class="pt-nav-title">PlastiTrack</span>
+    <button type="button" id="pt-nav-close" class="pt-nav-close" aria-label="Close menu">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <a id="pt-nav-home" href="#home"><svg class="pt-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11l8-7 8 7"/><path d="M6 10v10h12V10"/><path d="M10 20v-6h4v6"/></svg><span class="pt-nav-text"><span class="pt-nav-label">Home</span><span class="pt-nav-sub">What PlastiTrack does</span></span></a>
+  <a id="pt-nav-calculator" href="#calculator"><svg class="pt-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8.5 7.5h7"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 16h.01M12 16h.01M15.5 16h.01"/></svg><span class="pt-nav-text"><span class="pt-nav-label">Footprint Calculator</span><span class="pt-nav-sub">Measure a typical week</span></span></a>
+  <a id="pt-nav-dashboard" href="#dashboard"><svg class="pt-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 20h18"/><path d="M6 16v-5M11 16V7M16 16v-8M21 16v-3"/></svg><span class="pt-nav-text"><span class="pt-nav-label">My Dashboard</span><span class="pt-nav-sub">Saved weeks and trends</span></span></a>
+  <a id="pt-nav-challenges" href="#challenges"><svg class="pt-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></svg><span class="pt-nav-text"><span class="pt-nav-label">Eco Challenges</span><span class="pt-nav-sub">Habits and badges</span></span></a>
+  <a id="pt-nav-passport" href="#passport"><svg class="pt-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2.5"/><circle cx="12" cy="10" r="3"/><path d="M9 16h6"/></svg><span class="pt-nav-text"><span class="pt-nav-label">Impact Passport</span><span class="pt-nav-sub">Your personal record</span></span></a>
+  <a id="pt-nav-campus" href="#campus"><svg class="pt-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M15.5 14.2c3 .2 5.5 2.6 5.5 5.8"/></svg><span class="pt-nav-text"><span class="pt-nav-label">Campus Community</span><span class="pt-nav-sub">Teams and leaderboard</span></span></a>
+  <a id="pt-nav-report" href="#report"><svg class="pt-nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 11v6M9.5 14.5L12 17l2.5-2.5"/></svg><span class="pt-nav-text"><span class="pt-nav-label">Sustainability Report</span><span class="pt-nav-sub">Download as PDF</span></span></a>
+  <p class="pt-nav-foot">Rule-based calculations · No AI · Your ID is a nickname, not a login</p>
 </nav>
 
 <main id="pt-main" tabindex="-1">
@@ -37,65 +50,126 @@
 <div id="pt-view-home" class="pt-view ph-home" tabindex="-1">
 
 <section class="ph-hero" aria-labelledby="pt-home-title">
-  <p class="ph-overline">Plastic footprint tracking for students and campuses</p>
-  <h2 id="pt-home-title" class="ph-title"><span class="ph-line">Understand your plastic use.</span> <span class="ph-line">Make a difference.</span></h2>
-  <p class="ph-lead">A simple way to measure everyday plastic consumption, follow your progress and make more thoughtful choices.</p>
-  <a class="ph-button" href="#pt-home-explore">Explore PlastiTrack</a>
+  <div class="ph-hero-copy">
+    <p class="ph-overline">Plastic footprint tracking for students and campuses</p>
+    <h2 id="pt-home-title" class="ph-title"><span class="ph-line">Understand your plastic use.</span> <span class="ph-line">Make a difference.</span></h2>
+    <p class="ph-lead">A simple way to measure everyday plastic consumption, follow your progress and make more thoughtful choices.</p>
+    <div class="ph-actions">
+      <a class="ph-button" href="#calculator">Calculate your footprint</a>
+      <a class="ph-button ph-button-ghost" href="#pt-home-explore">Explore PlastiTrack</a>
+    </div>
+    <ul class="ph-trust" aria-label="How PlastiTrack works">
+      <li>Rule-based, no AI</li>
+      <li>Measured and self-reported kept apart</li>
+      <li>Runs on your own campus server</li>
+    </ul>
+  </div>
+
+  <!-- How one person's week becomes part of a campus result (a diagram, no data). -->
+  <figure class="ph-chain" aria-label="How your week adds up">
+    <figcaption class="ph-chain-cap">How your week adds up</figcaption>
+    <ol>
+      <li>
+        <span class="ph-chain-dot" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8.5 7.5h7M8.5 12h7M8.5 16h4"/></svg></span>
+        <div><b>Your week</b><span>Seven everyday items become grams, a yearly estimate and CO₂e.</span></div>
+      </li>
+      <li>
+        <span class="ph-chain-dot" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2.5"/><circle cx="12" cy="10" r="3"/><path d="M9 16h6"/></svg></span>
+        <div><b>Your passport</b><span>Saved weeks build a record of how your use changes over time.</span></div>
+      </li>
+      <li>
+        <span class="ph-chain-dot" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M15.5 14.2c3 .2 5.5 2.6 5.5 5.8"/></svg></span>
+        <div><b>Your campus</b><span>Your measured reduction counts towards your team's ranking.</span></div>
+      </li>
+    </ol>
+  </figure>
+</section>
+
+<section class="ph-section ph-why" aria-labelledby="ph-why-title">
+  <p class="ph-label">Why it matters</p>
+  <h2 id="ph-why-title" class="ph-h">Small items, easy to overlook. Easier to change once you can see them.</h2>
+  <div class="ph-why-grid">
+    <div><h3>The problem</h3><p>Bottles, bags, cups, cutlery and wrappers are used for minutes and add up quietly across a week.</p></div>
+    <div><h3>What PlastiTrack does</h3><p>It turns a typical week into a clear footprint and shows which swaps would save the most.</p></div>
+    <div><h3>What changes</h3><p>Saved weeks show your own progress, and your team turns individual effort into a shared result.</p></div>
+  </div>
 </section>
 
 <section id="pt-home-explore" class="ph-section" aria-labelledby="ph-explore-title">
-  <div class="ph-head">
-    <p class="ph-label">Overview</p>
-    <div>
-      <h2 id="ph-explore-title" class="ph-h">What PlastiTrack does</h2>
-      <p class="ph-text">PlastiTrack starts with a simple weekly footprint and builds on it. You can save each week, compare your progress, take on small challenges and, if you wish, contribute to a campus team.</p>
-    </div>
-  </div>
+  <p class="ph-label">Signature features</p>
+  <h2 id="ph-explore-title" class="ph-h">What makes PlastiTrack different</h2>
 
-  <div class="ph-featured">
-    <article>
-      <p class="ph-tag">Personal record</p>
-      <h3>Plastic Impact Passport</h3>
-      <p>One place for your saved footprint history, an estimated cumulative reduction, the challenges you have completed and the badges you have earned. Measured results and self-reported actions are always kept apart.</p>
-      <a class="ph-link" href="#passport">Open your passport</a>
-    </article>
-    <article>
-      <p class="ph-tag">Shared goal</p>
-      <h3>Campus Sustainability Community</h3>
+  <div class="ph-signature">
+    <article class="ph-sig ph-sig-campus">
+      <p class="ph-tag">Signature feature · Campus Community</p>
+      <h3>Individual effort, collective impact.</h3>
       <p>Register or join a team and let your measured progress count towards a shared campus goal. Teams are ranked by their members' average measured reduction, so steady individual effort matters more than team size.</p>
+      <div class="ph-rank" aria-label="How team ranking works">
+        <div class="ph-rank-members" aria-hidden="true"><span></span><span></span><span></span></div>
+        <span class="ph-rank-arrow" aria-hidden="true">→</span>
+        <div class="ph-rank-step"><b>Average</b><span>of members' measured reductions</span></div>
+        <span class="ph-rank-arrow" aria-hidden="true">→</span>
+        <div class="ph-rank-step"><b>Team rank</b><span>not team size</span></div>
+      </div>
       <a class="ph-link" href="#campus">Visit the campus community</a>
     </article>
+
+    <article class="ph-sig ph-sig-passport">
+      <p class="ph-tag">Signature feature · Impact Passport</p>
+      <h3>Your sustainability journey, in one record.</h3>
+      <p>One place for your saved footprint history, an estimated cumulative reduction, the challenges you have completed and the badges you have earned. Measured results and self-reported actions are always kept apart.</p>
+      <ol class="ph-journey" aria-label="What the passport brings together">
+        <li>Saved weeks</li>
+        <li>Change since your first save</li>
+        <li>Estimated cumulative reduction</li>
+        <li>Challenges and badges</li>
+      </ol>
+      <a class="ph-link" href="#passport">Open your passport</a>
+    </article>
   </div>
 
-  <ol class="ph-list" aria-label="Other features">
+  <ul class="ph-tiles" aria-label="Other features">
     <li>
-      <span class="ph-num">01</span>
+      <span class="ph-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8.5 7.5h7"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 16h.01M12 16h.01M15.5 16h.01"/></svg></span>
       <h3>Footprint calculator</h3>
-      <p>Enter a typical week across seven everyday plastic items to see grams per week, an annual estimate and an eco score, with rule-based suggestions for the swaps that would save the most. <a class="ph-link" href="#calculator">Footprint Calculator</a></p>
+      <p>Seven everyday items, grams per week, a yearly estimate and CO₂e, with rule-based suggestions for the swaps that save the most.</p>
+      <a class="ph-link" href="#calculator">Footprint Calculator</a>
     </li>
     <li>
-      <span class="ph-num">02</span>
+      <span class="ph-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M6 16v-5M11 16V7M16 16v-8M21 16v-3"/></svg></span>
       <h3>Weekly progress</h3>
-      <p>Save each week under your PlastiTrack ID and see how it compares with the one before. <a class="ph-link" href="#dashboard">My Dashboard</a></p>
+      <p>Save each week under your PlastiTrack ID and see how it compares with the one before.</p>
+      <a class="ph-link" href="#dashboard">My Dashboard</a>
     </li>
     <li>
-      <span class="ph-num">03</span>
+      <span class="ph-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></svg></span>
       <h3>Eco challenges</h3>
-      <p>Short, practical challenges and badges that encourage new habits. They are self-reported, so they are never counted as plastic savings. <a class="ph-link" href="#challenges">Eco Challenges</a></p>
+      <p>Short, practical challenges and badges that encourage new habits. They are self-reported, so they are never counted as plastic savings.</p>
+      <a class="ph-link" href="#challenges">Eco Challenges</a>
     </li>
     <li>
-      <span class="ph-num">04</span>
+      <span class="ph-tile-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 11v6M9.5 14.5L12 17l2.5-2.5"/></svg></span>
       <h3>Sustainability report</h3>
-      <p>A printable A4 summary of your saved records that you can keep as a PDF. <a class="ph-link" href="#report">Sustainability Report</a></p>
+      <p>A printable A4 summary of your saved records that you can keep as a PDF.</p>
+      <a class="ph-link" href="#report">Sustainability Report</a>
     </li>
-  </ol>
+  </ul>
+</section>
+
+<section class="ph-section" aria-labelledby="ph-honest-title">
+  <p class="ph-label">Honest numbers</p>
+  <h2 id="ph-honest-title" class="ph-h">Every number says what kind of number it is.</h2>
+  <dl class="ph-honest">
+    <div><dt><span class="ph-dot ph-dot-measured"></span>Measured</dt><dd>Calculated from the weekly quantities you enter and save.</dd></div>
+    <div><dt><span class="ph-dot ph-dot-estimated"></span>Estimated</dt><dd>Derived from saved records, such as the cumulative reduction or CO₂e.</dd></div>
+    <div><dt><span class="ph-dot ph-dot-potential"></span>Potential</dt><dd>What a suggested swap could save. Not yet achieved.</dd></div>
+    <div><dt><span class="ph-dot ph-dot-self"></span>Self-reported</dt><dd>Challenges you mark as done. Never counted as plastic savings.</dd></div>
+  </dl>
 </section>
 
 <section class="ph-section" aria-labelledby="ph-flow-title">
-  <div class="ph-head">
-    <p class="ph-label">How it works</p>
-    <h2 id="ph-flow-title" class="ph-h">Measure <span class="ph-arrow" aria-hidden="true">→</span> Reflect <span class="ph-arrow" aria-hidden="true">→</span> Improve <span class="ph-arrow" aria-hidden="true">→</span> Participate</h2>
-  </div>
+  <p class="ph-label">How it works</p>
+  <h2 id="ph-flow-title" class="ph-h">Measure <span class="ph-arrow" aria-hidden="true">→</span> Reflect <span class="ph-arrow" aria-hidden="true">→</span> Improve <span class="ph-arrow" aria-hidden="true">→</span> Participate</h2>
   <ol class="ph-steps">
     <li>
       <span class="ph-num">1</span>
@@ -124,11 +198,17 @@
   </ol>
 </section>
 
-<section class="ph-section ph-closing" aria-labelledby="ph-numbers-title">
-  <div class="ph-head">
-    <p class="ph-label" id="ph-numbers-title">About the numbers</p>
-    <p class="ph-text">Footprint figures are calculated from the quantities you enter. CO₂e is an estimate based on an assumed 3.0 kg per kg of plastic. Suggestions are rule-based, not AI-generated, and show potential savings only. Challenges are self-reported. Your PlastiTrack ID is a nickname, not a login.</p>
+<section class="ph-cta" aria-labelledby="ph-cta-title">
+  <div>
+    <h2 id="ph-cta-title" class="ph-h">Start with this week.</h2>
+    <p class="ph-text">It takes a minute to enter a typical week. Save it, and next week you will see the difference.</p>
   </div>
+  <a class="ph-button" href="#calculator">Calculate your footprint</a>
+</section>
+
+<section class="ph-section ph-closing" aria-labelledby="ph-numbers-title">
+  <p class="ph-label" id="ph-numbers-title">About the numbers</p>
+  <p class="ph-text">Footprint figures are calculated from the quantities you enter. CO₂e is an estimate based on an assumed 3.0 kg per kg of plastic. Suggestions are rule-based, not AI-generated, and show potential savings only. Challenges are self-reported. Your PlastiTrack ID is a nickname, not a login.</p>
 </section>
 
 </div>
@@ -149,6 +229,14 @@
 
 <!-- ========================= FOOTPRINT CALCULATOR ========================= -->
 <div id="pt-view-calculator" class="pt-view" tabindex="-1">
+<header class="pt-page-head">
+  <span class="pt-page-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2.5"/><path d="M8.5 7.5h7"/><path d="M8.5 12h.01M12 12h.01M15.5 12h.01M8.5 16h.01M12 16h.01M15.5 16h.01"/></svg></span>
+  <div>
+    <p class="pt-eyebrow">Measure</p>
+    <h2 class="pt-page-title">Footprint Calculator</h2>
+    <p class="pt-page-lead">Enter a typical week. You will see your plastic per week and per year, estimated CO₂e, an eco score and the swaps that would save the most.</p>
+  </div>
+</header>
 <section class="card panel">
   <div class="section-header">
     <h2>1. Enter your weekly usage</h2>
@@ -186,12 +274,15 @@
 
 <!-- ============================== MY DASHBOARD ============================== -->
 <div id="pt-view-dashboard" class="pt-view" tabindex="-1">
-<section id="pt-track" class="card panel pt-card">
-  <div class="section-header">
-    <h2>My Dashboard</h2>
-    <span class="mini-pill">Measured</span>
+<header class="pt-page-head">
+  <span class="pt-page-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 20h18"/><path d="M6 16v-5M11 16V7M16 16v-8M21 16v-3"/></svg></span>
+  <div>
+    <p class="pt-eyebrow">Measured progress</p>
+    <h2 class="pt-page-title">My Dashboard</h2>
+    <p class="pt-page-lead">Your saved weeks and how your latest week compares with the one before. To add a week, use the <a href="#calculator">Footprint Calculator</a> and click "Save this week's footprint".</p>
   </div>
-  <p class="note">Your saved weeks and how your latest week compares with the one before. To add a week, use the <a href="#calculator">Footprint Calculator</a> and click "Save this week's footprint".</p>
+</header>
+<section id="pt-track" class="card panel pt-card">
   <div id="pt-trend"></div>
   <h3 class="pt-sub">Your saved weeks</h3>
   <div id="pt-history"><p class="note">Choose an ID to see your saved weeks.</p></div>
@@ -200,12 +291,15 @@
 
 <!-- ============================== ECO CHALLENGES ============================== -->
 <div id="pt-view-challenges" class="pt-view" tabindex="-1">
-<section id="pt-challenges" class="card panel pt-card">
-  <div class="section-header">
-    <h2>Eco Challenges</h2>
-    <span class="mini-pill">Self-reported</span>
+<header class="pt-page-head">
+  <span class="pt-page-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></svg></span>
+  <div>
+    <p class="pt-eyebrow">Self-reported habits</p>
+    <h2 class="pt-page-title">Eco Challenges</h2>
+    <p class="pt-page-lead">Completing a challenge earns a badge. Challenges are self-reported and are not counted as measured plastic savings.</p>
   </div>
-  <p class="note">Completing a challenge earns a badge. Challenges are self-reported and are not counted as measured plastic savings.</p>
+</header>
+<section id="pt-challenges" class="card panel pt-card">
   <div id="pt-challenge-list"><p class="note">Loading challenges…</p></div>
   <h3 class="pt-sub">Your badges</h3>
   <div id="pt-badges"><p class="note">Choose an ID to see your badges.</p></div>
@@ -214,38 +308,51 @@
 
 <!-- ============================== IMPACT PASSPORT ============================== -->
 <div id="pt-view-passport" class="pt-view" tabindex="-1">
-<section id="pt-passport-card" class="card panel pt-card pt-featured pt-featured-passport">
-  <div class="section-header">
-    <h2>Plastic Impact Passport</h2>
-    <span class="pt-signature-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6l-5.4 2.9 1.2-6-4.5-4.2 6.1-.7z"/></svg>Signature feature</span>
+<header class="pt-page-head pt-page-head-signature">
+  <span class="pt-page-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2.5"/><circle cx="12" cy="10" r="3"/><path d="M9 16h6"/></svg></span>
+  <div>
+    <p class="pt-eyebrow"><span class="pt-signature-label">Signature feature</span></p>
+    <h2 class="pt-page-title">Plastic Impact Passport</h2>
+    <p class="pt-page-lead">Your footprint history, estimated cumulative reduction, self-reported challenges and badges in one personal record. Measured results and self-reported actions are always shown separately.</p>
   </div>
-  <p class="pt-intro">Your footprint history, estimated cumulative reduction, self-reported challenges and badges in one personal record. Measured results and self-reported actions are always shown separately.</p>
+</header>
+<section id="pt-passport-card" class="card panel pt-card pt-featured pt-featured-passport">
   <div id="pt-passport"><p class="note">Choose an ID to see your passport.</p></div>
-  <p class="note">Want a copy? Create your <a href="#report">Sustainability Report</a>.</p>
+  <p class="note pt-passport-foot">Want a copy? Create your <a href="#report">Sustainability Report</a>.</p>
 </section>
 </div>
 
 <!-- ============================== CAMPUS COMMUNITY ============================== -->
 <div id="pt-view-campus" class="pt-view" tabindex="-1">
+<header class="pt-page-head pt-page-head-signature">
+  <span class="pt-page-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M15.5 14.2c3 .2 5.5 2.6 5.5 5.8"/></svg></span>
+  <div>
+    <p class="pt-eyebrow"><span class="pt-signature-label">Signature feature</span></p>
+    <h2 class="pt-page-title">Campus Sustainability Community</h2>
+    <p class="pt-page-lead">Join a team and let your measured progress count towards a shared campus goal. Teams are ranked by their members' average measured reduction, so individual effort matters more than team size.</p>
+  </div>
+</header>
+<section class="pt-rank-explainer" aria-label="How team ranking works">
+  <div class="pt-rank-step"><span class="pt-rank-n">1</span><b>Each member saves weeks</b><span>Two or more saved weeks give a measured reduction from first to latest.</span></div>
+  <div class="pt-rank-step"><span class="pt-rank-n">2</span><b>The team takes the average</b><span>Members' reductions are averaged, so a small team can outrank a large one.</span></div>
+  <div class="pt-rank-step"><span class="pt-rank-n">3</span><b>Teams are ranked</b><span>Self-reported challenges never change the ranking.</span></div>
+</section>
 <section id="pt-campus" class="card panel pt-card pt-featured pt-featured-campus">
-  <div class="section-header">
-    <h2>Campus Sustainability Community</h2>
-    <span class="pt-signature-label"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l2.6 5.6 6.1.7-4.5 4.2 1.2 6L12 16.6l-5.4 2.9 1.2-6-4.5-4.2 6.1-.7z"/></svg>Signature feature</span>
-  </div>
-  <p class="pt-intro">Join a team and let your measured progress count towards a shared campus goal. Teams are ranked by their members' average measured reduction, so individual effort matters more than team size.</p>
   <div id="pt-team-status"><p class="note">Choose an ID to join a team.</p></div>
-  <div class="pt-field">
-    <label for="pt-team-select">Join a team</label>
-    <div class="pt-inline">
-      <select id="pt-team-select"><option value="">Loading teams…</option></select>
-      <button type="button" id="pt-team-join" class="pt-btn">Join team</button>
+  <div class="pt-team-forms">
+    <div class="pt-field">
+      <label for="pt-team-select">Join a team</label>
+      <div class="pt-inline">
+        <select id="pt-team-select"><option value="">Loading teams…</option></select>
+        <button type="button" id="pt-team-join" class="pt-btn">Join team</button>
+      </div>
     </div>
-  </div>
-  <div class="pt-field">
-    <label for="pt-team-name">Or register a new team</label>
-    <div class="pt-inline">
-      <input type="text" id="pt-team-name" maxlength="60" autocomplete="off" placeholder="e.g. Green Warriors">
-      <button type="button" id="pt-team-create" class="pt-btn">Create team</button>
+    <div class="pt-field">
+      <label for="pt-team-name">Or register a new team</label>
+      <div class="pt-inline">
+        <input type="text" id="pt-team-name" maxlength="60" autocomplete="off" placeholder="e.g. Green Warriors">
+        <button type="button" id="pt-team-create" class="pt-btn">Create team</button>
+      </div>
     </div>
   </div>
   <p id="pt-team-msg" class="pt-msg" role="status" aria-live="polite"></p>
@@ -259,21 +366,38 @@
 
 <!-- ============================ SUSTAINABILITY REPORT ============================ -->
 <div id="pt-view-report" class="pt-view" tabindex="-1">
-<section id="pt-report-card" class="card panel pt-card">
-  <div class="section-header">
-    <h2>Sustainability Report</h2>
-    <span class="mini-pill">A4 · PDF</span>
+<header class="pt-page-head">
+  <span class="pt-page-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 11v6M9.5 14.5L12 17l2.5-2.5"/></svg></span>
+  <div>
+    <p class="pt-eyebrow">A4 · PDF</p>
+    <h2 class="pt-page-title">Sustainability Report</h2>
+    <p class="pt-page-lead">A structured report built only from your saved records. Nothing is estimated beyond what PlastiTrack already shows you.</p>
   </div>
-  <p class="pt-intro">A structured report built only from your saved records. Nothing is estimated beyond what PlastiTrack already shows you.</p>
-  <ol class="pt-report-contents">
-    <li><b>Plastic footprint</b>: your latest saved week, with a breakdown of the seven items</li>
-    <li><b>Progress and history</b>: comparison with your previous save and a chart of your saved weeks</li>
-    <li><b>Sustainability passport</b>: measured results, kept apart from self-reported achievements</li>
-    <li><b>Recommendations</b>: rule-based potential savings and general habits</li>
-    <li><b>Campus contribution</b>: your team and its rank among real teams (sample data is never included)</li>
-  </ol>
-  <button type="button" id="pt-report-btn">Download Sustainability Report</button>
-  <p id="pt-report-msg" class="pt-msg" role="status" aria-live="polite">Creates a printable A4 report from your saved records. In the print window, choose "Save as PDF".</p>
+</header>
+<section id="pt-report-card" class="card panel pt-card">
+  <div class="pt-report-layout">
+    <div>
+      <h3 class="pt-sub pt-sub-first">What the report contains</h3>
+      <ol class="pt-report-contents">
+        <li><b>Plastic footprint</b>: your latest saved week, with a breakdown of the seven items</li>
+        <li><b>Progress and history</b>: comparison with your previous save and a chart of your saved weeks</li>
+        <li><b>Sustainability passport</b>: measured results, kept apart from self-reported achievements</li>
+        <li><b>Recommendations</b>: rule-based potential savings and general habits</li>
+        <li><b>Campus contribution</b>: your team and its rank among real teams (sample data is never included)</li>
+      </ol>
+      <button type="button" id="pt-report-btn">Download Sustainability Report</button>
+      <p id="pt-report-msg" class="pt-msg" role="status" aria-live="polite">Creates a printable A4 report from your saved records. In the print window, choose "Save as PDF".</p>
+    </div>
+    <!-- A schematic A4 page (decoration only, no data). -->
+    <div class="pt-doc" aria-hidden="true">
+      <div class="pt-doc-head"><span class="pt-doc-brand">Plasti<span>Track</span></span><span class="pt-doc-kicker">Sustainability Report</span></div>
+      <div class="pt-doc-row"><i></i><i></i><i></i><i></i></div>
+      <div class="pt-doc-lines"><i></i><i></i><i></i></div>
+      <div class="pt-doc-bars"><i style="width:82%"></i><i style="width:56%"></i><i style="width:38%"></i><i style="width:24%"></i></div>
+      <div class="pt-doc-lines"><i></i><i></i></div>
+      <span class="pt-doc-tag">A4</span>
+    </div>
+  </div>
 </section>
 </div>
 

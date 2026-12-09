@@ -43,18 +43,33 @@ The website is one page with seven views, switched by `nav.js` through the addre
 
 On every page except Home, a bar at the top shows your PlastiTrack ID and whether the server is connected.
 
-### One design system for every page
-All seven pages share the Home page's design:
-- **Colours:** warm off-white in light mode, deep charcoal / forest green in dark mode, with one muted forest/mint accent.
-- **Typography:** serif headings over the site's sans-serif text.
-- **Surfaces:** thin borders and hairline dividers instead of gradients, glows or shadows.
-- **Controls:** the same quiet button, the same header and the same navigation pill.
+### Navigation
+A slim sticky header shows the PlastiTrack logo and a **☰ Menu** button in the top-right corner. The button opens a slide-out panel listing the seven pages, each with an icon and a short description. The current page is highlighted.
 
-It lives in `site.css`. That file points the original colour variables of `style.css` and `integration.css` at the Home palette, so those files are not modified. The printed Sustainability Report keeps its own fixed A4 colours (`report.css`). An automated browser audit checks every page in both themes for:
-- the Home background, and no gradients or shadows;
-- buttons identical to Home's;
-- a header identical to Home's;
-- WCAG AA text contrast.
+The panel closes when you:
+- choose a page;
+- click outside it;
+- click ✕;
+- press **Esc**.
+
+Keyboard focus moves into the panel and returns to the button when it closes. Clicking the logo returns to Home.
+
+### Design
+Every page shares one **premium dark-green** design:
+- **Colours:** a deep green background with soft light at the top, slightly glossy panels with fine green-tinted borders and soft shadows, and one muted mint accent for buttons and highlights.
+- **Typography:** serif headings over the site's sans-serif text.
+- **Motion:** gentle transitions between pages and in the menu. They are switched off for people whose system asks for reduced motion.
+- **Theme:** the site is always dark green, whatever the computer's light/dark setting. Normal printing (Ctrl+P) switches to a light, ink-saving layout.
+
+Each feature page has its own header, and the distinctive features get their own presentation:
+- **Home:** a "how your week adds up" diagram (your week → your passport → your campus) and an "honest numbers" section (Measured, Estimated, Potential, Self-reported).
+- **Campus Community:** a three-step "how ranking works" band.
+- **Impact Passport:** a record layout, with Measured and Self-reported side by side.
+- **Eco Challenges:** a progress bar from your real challenge statuses, plus medal-style badges (mint for measured, sand for self-reported).
+- **Calculator:** highlighted CO₂e and eco score, and a glowing potential-savings panel.
+- **Sustainability Report:** a clear download panel.
+
+It all lives in `site.css`, which points the original colour variables of `style.css` and `integration.css` at the palette, so those files are not modified. The printed Sustainability Report keeps its own fixed A4 colours (`report.css`).
 
 ---
 

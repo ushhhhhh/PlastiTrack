@@ -66,13 +66,49 @@ test("skip link and unknown hashes keep the current view", () => {
   assert.deepStrictEqual(active(page({ hash: "#nonsense" })), ["home"], "unknown start hash -> Home");
 });
 
-test("navigation has the 7 required pages, in order, with matching links", () => {
-  const nav = HTML.slice(HTML.indexOf('<nav class="pt-nav"'), HTML.indexOf("</nav>"));
-  const links = [...nav.matchAll(/<a id="pt-nav-(\w+)" href="#(\w+)">([^<]+)<\/a>/g)];
-  assert.deepStrictEqual(links.map((m) => m[3]), ["Home", "Footprint Calculator", "My Dashboard",
+test("navigation has the 7 required pages, in order, with icons and matching links", () => {
+  const nav = HTML.slice(HTML.indexOf('<nav id="pt-nav"'), HTML.indexOf("</nav>"));
+  const links = [...nav.matchAll(/<a id="pt-nav-(\w+)" href="#(\w+)">([\s\S]*?)<\/a>/g)];
+  const labels = links.map((m) => (m[3].match(/<span class="pt-nav-label">([^<]+)<\/span>/) || [])[1]);
+  assert.deepStrictEqual(labels, ["Home", "Footprint Calculator", "My Dashboard",
     "Eco Challenges", "Impact Passport", "Campus Community", "Sustainability Report"]);
   links.forEach((m) => assert.strictEqual(m[1], m[2]));
   assert.deepStrictEqual(links.map((m) => m[1]), VIEWS);
+  links.forEach((m) => assert.match(m[3], /<svg class="pt-nav-icon"/, m[1] + " has an icon"));
+  assert.match(HTML, /<button type="button" id="pt-menu-btn"[^>]*aria-expanded="false"[^>]*aria-controls="pt-nav"/);
+});
+
+test("hamburger menu: opens, closes on page choice, backdrop, close button and Escape", () => {
+  const p = page();
+  const btn = p.$("pt-menu-btn"), html = p.doc.documentElement;
+  const isOpen = () => html.classList.contains("pt-menu-open");
+  assert.strictEqual(isOpen(), false);
+  btn.click();
+  assert.strictEqual(isOpen(), true);
+  assert.strictEqual(btn.getAttribute("aria-expanded"), "true");
+  assert.strictEqual(btn.getAttribute("aria-label"), "Close menu");
+  assert.strictEqual(p.$("pt-nav-backdrop").getAttribute("hidden"), undefined, "backdrop shown");
+  // choosing a page closes the menu and switches the view
+  p.$("pt-nav-campus").click();
+  p.navigate("#campus");
+  assert.strictEqual(isOpen(), false);
+  assert.strictEqual(btn.getAttribute("aria-expanded"), "false");
+  assert.deepStrictEqual(active(p), ["campus"]);
+  // backdrop (click outside)
+  btn.click(); p.$("pt-nav-backdrop").click();
+  assert.strictEqual(isOpen(), false);
+  assert.strictEqual(p.$("pt-nav-backdrop").getAttribute("hidden"), "");
+  // close button returns focus to the menu button
+  btn.click(); p.$("pt-nav-close").click();
+  assert.strictEqual(isOpen(), false);
+  assert.strictEqual(p.doc.activeElement, btn);
+  // Escape key
+  btn.click();
+  (p.doc.listeners.keydown || []).forEach((fn) => fn({ key: "Escape", preventDefault() {} }));
+  assert.strictEqual(isOpen(), false);
+  // button toggles
+  btn.click(); btn.click();
+  assert.strictEqual(isOpen(), false);
 });
 
 test("existing features live in the right views (all original ids kept)", () => {
@@ -116,31 +152,40 @@ test("calculator works identically with navigation loaded", () => {
   assert.deepStrictEqual(out(full), out(plain));
 });
 
-test("Home: required heading, supporting text, one button, features and workflow", () => {
+test("Home: heading, supporting text, calls to action, signature features and workflow", () => {
   const raw = viewHtml("home");
   const home = plainText(raw);
   assert.ok(home.includes("Understand your plastic use. Make a difference."));
   assert.ok(home.includes("A simple way to measure everyday plastic consumption, follow your progress and make more thoughtful choices."));
-  const buttons = [...raw.matchAll(/class="ph-button"[^>]*>([^<]+)</g)].map((m) => m[1]);
-  assert.deepStrictEqual(buttons, ["Explore PlastiTrack"], "exactly one primary button");
-  // Featured capabilities, then the rest as a numbered text list.
-  const featured = raw.slice(raw.indexOf('class="ph-featured"'), raw.indexOf('class="ph-list"'));
-  assert.ok(featured.includes("Plastic Impact Passport") && featured.includes("Campus Sustainability Community"));
-  const listed = [...raw.matchAll(/<span class="ph-num">(\d+)<\/span>\s*<h3>([^<]+)<\/h3>/g)].map((m) => m[1] + " " + m[2]);
-  assert.deepStrictEqual(listed, ["01 Footprint calculator", "02 Weekly progress", "03 Eco challenges", "04 Sustainability report",
-                                  "1 Measure", "2 Reflect", "3 Improve", "4 Participate"]);
+  const ctas = [...raw.matchAll(/<a class="ph-button[^"]*" href="#([\w-]+)">([^<]+)</g)].map((m) => m[2] + " -> " + m[1]);
+  assert.ok(ctas.includes("Calculate your footprint -> calculator"), ctas.join(", "));
+  assert.ok(ctas.includes("Explore PlastiTrack -> pt-home-explore"), ctas.join(", "));
+  const sig = raw.slice(raw.indexOf('class="ph-signature"'), raw.indexOf('class="ph-tiles"'));
+  assert.match(sig, /Campus Community/);
+  assert.match(sig, /Impact Passport/);
+  assert.match(plainText(sig), /ranked by their members' average measured reduction/);
+  assert.match(plainText(sig), /not team size/);
+  const tiles = [...raw.matchAll(/<li>\s*<span class="ph-tile-icon"[\s\S]*?<h3>([^<]+)<\/h3>/g)].map((m) => m[1]);
+  assert.deepStrictEqual(tiles, ["Footprint calculator", "Weekly progress", "Eco challenges", "Sustainability report"]);
+  const honest = [...raw.matchAll(/<dt><span class="ph-dot[^"]*"><\/span>([^<]+)<\/dt>/g)].map((m) => m[1]);
+  assert.deepStrictEqual(honest, ["Measured", "Estimated", "Potential", "Self-reported"]);
+  const steps = [...raw.matchAll(/<span class="ph-num">(\d)<\/span>\s*<h3>([^<]+)<\/h3>/g)].map((m) => m[1] + " " + m[2]);
+  assert.deepStrictEqual(steps, ["1 Measure", "2 Reflect", "3 Improve", "4 Participate"]);
   assert.match(home, /Measure → Reflect → Improve → Participate/);
-  // Every link on Home goes to a real page or to a section of Home.
   const pages = new Set(VIEWS.concat(["pt-home-explore"]));
   [...raw.matchAll(/href="#([^"]+)"/g)].forEach((m) => assert.ok(pages.has(m[1]), "link target " + m[1]));
 });
 
-test("Home: restrained design (no illustration, icons, badges or emoji)", () => {
+test("Home: no photos, emoji or invented statistics", () => {
   const raw = viewHtml("home");
-  assert.doesNotMatch(raw, /<svg|<img/i, "no illustrations or icons");
-  assert.doesNotMatch(raw, /Signature feature|class="card/, "no badges or card grid");
-  assert.doesNotMatch(raw, /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u, "no emoji");
-  // Signature labels remain on the Passport and Campus pages themselves.
+  assert.doesNotMatch(raw, /<img/i, "no photos");
+  assert.doesNotMatch(raw, /[\u{1F300}-\u{1FAFF}]/u, "no emoji");
+  // Only allowed numbers: the 3.0 CO2e factor (and the workflow step numbers, removed here).
+  const text = plainText(raw.replace(/^[^>]*>/, "")            // the view's own opening tag
+                              .replace(/<span class="ph-num">\d<\/span>/g, "")).replace(/\bA4\b/g, "");  // paper size
+  const numbers = text.match(/\d+(\.\d+)?/g) || [];
+  assert.deepStrictEqual(numbers, ["3.0"], "no invented figures: " + numbers.join(", "));
+  // Signature labels on the Passport and Campus pages themselves.
   assert.strictEqual((HTML.match(/Signature feature<\/span>/g) || []).length, 2);
 });
 
@@ -150,7 +195,7 @@ test("Home: accurate claims (no AI, no invented numbers, no 'unique' claims)", (
   aiMentions.forEach((s) => assert.match(s, /not|does not|no /i, "AI only mentioned as a negation: " + s));
   const home = plainText(viewHtml("home"));
   assert.doesNotMatch(home, /%/, "no percentages on Home");
-  assert.doesNotMatch(home, /\b(only|first|unique|world's|best)\b[^.]*\b(platform|calculator|app)\b/i);
+  assert.doesNotMatch(home, /\b(the only|the first|unique|world's|the best|revolutionary)\b/i);
   assert.match(home, /self-reported, so they are never counted as plastic savings/);
   assert.match(home, /Suggestions are rule-based, not AI-generated, and show potential savings only/);
   assert.match(home, /CO₂e is an estimate based on an assumed 3\.0 kg per kg of plastic/);
