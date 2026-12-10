@@ -14,6 +14,13 @@ Administration commands for PlastiTrack (run on the server computer only).
         Forgotten password. Without --password a random temporary password
         is generated and printed. The student is signed out everywhere.
 
+    python -m backend.manage team-list
+        Every team with its join code, leader and size.
+
+    python -m backend.manage team-leader <team_id> <username>
+        Make a member the team's leader (for teams from before leaders
+        existed, or when a leader has left college).
+
     python -m backend.manage migrate
         Apply pending database migrations now (they also run automatically
         when the server starts). A backup is made first if data exists.
@@ -27,8 +34,8 @@ import sys
 
 from .app import create_app
 from .database import get_db, get_db_path
-from .errors import ConflictError, ValidationError
-from .services import auth_service
+from .errors import ConflictError, NotFoundError, ValidationError
+from .services import auth_service, campus_service
 
 
 def _temporary_password():
@@ -49,6 +56,10 @@ def main(argv=None):
     reset = sub.add_parser("reset-password", help="reset a forgotten password")
     reset.add_argument("username")
     reset.add_argument("--password")
+    sub.add_parser("team-list", help="teams with join codes and leaders")
+    leader = sub.add_parser("team-leader", help="set a team's leader")
+    leader.add_argument("team_id", type=int)
+    leader.add_argument("username")
     sub.add_parser("migrate", help="apply pending database migrations")
     args = parser.parse_args(argv)
 
@@ -81,9 +92,23 @@ def main(argv=None):
                 if not args.password:
                     print("Temporary password: %s" % password)
                     print("Ask the student to change it after signing in.")
+            elif args.command == "team-list":
+                rows = campus_service.admin_list_teams(db)
+                if not rows:
+                    print("No teams yet.")
+                for r in rows:
+                    print("%-4d %-30s code=%-9s leader=%-20s members=%d%s"
+                          % (r["id"], r["name"], r["join_code"] or "-",
+                             r["leader_username"] or "(none)",
+                             r["member_count"],
+                             "  [sample]" if r["is_sample"] else ""))
+            elif args.command == "team-leader":
+                name = campus_service.admin_set_leader(db, args.team_id,
+                                                       args.username)
+                print("'%s' now leads '%s'." % (args.username, name))
             elif args.command == "migrate":
                 print("Database %s is up to date." % get_db_path(app))
-        except (ValidationError, ConflictError) as exc:
+        except (ValidationError, ConflictError, NotFoundError) as exc:
             print("Error: %s" % exc.message, file=sys.stderr)
             return 1
     return 0

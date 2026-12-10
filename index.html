@@ -103,7 +103,7 @@
     <article class="ph-sig ph-sig-campus">
       <p class="ph-tag">Signature feature · Campus Community</p>
       <h3>Individual effort, collective impact.</h3>
-      <p>Register or join a team and let your measured progress count towards a shared campus goal. Teams are ranked by their members' average measured reduction, so steady individual effort matters more than team size.</p>
+      <p>Create a team or join one with its code, and let your measured progress count towards a shared campus goal. Teams are ranked by their members' average measured reduction, so steady individual effort matters more than team size.</p>
       <div class="ph-rank" aria-label="How team ranking works">
         <div class="ph-rank-members" aria-hidden="true"><span></span><span></span><span></span></div>
         <span class="ph-rank-arrow" aria-hidden="true">→</span>
@@ -401,22 +401,41 @@
   <div class="pt-rank-step"><span class="pt-rank-n">3</span><b>Teams are ranked</b><span>Self-reported challenges never change the ranking.</span></div>
 </section>
 <section id="pt-campus" class="card panel pt-card pt-featured pt-featured-campus">
-  <div id="pt-team-status"><p class="note">Choose an ID to join a team.</p></div>
-  <div class="pt-team-forms">
-    <div class="pt-field">
-      <label for="pt-team-select">Join a team</label>
+  <div id="pt-team-status"><p class="note">Sign in above to create or join a team.</p></div>
+  <div id="pt-team-forms" class="pt-team-forms" hidden>
+    <form id="pt-join-form" class="pt-field" novalidate>
+      <label for="pt-join-code">Join with a code from your team leader</label>
       <div class="pt-inline">
-        <select id="pt-team-select"><option value="">Loading teams…</option></select>
-        <button type="button" id="pt-team-join" class="pt-btn">Join team</button>
+        <input type="text" id="pt-join-code" maxlength="12" autocomplete="off" spellcheck="false" placeholder="e.g. K7MQ-3XRB">
+        <button type="submit" id="pt-team-join" class="pt-btn">Join team</button>
       </div>
-    </div>
-    <div class="pt-field">
-      <label for="pt-team-name">Or register a new team</label>
+    </form>
+    <form id="pt-create-form" class="pt-field" novalidate>
+      <label for="pt-team-name">Or create a team and lead it</label>
       <div class="pt-inline">
         <input type="text" id="pt-team-name" maxlength="60" autocomplete="off" placeholder="e.g. Green Warriors">
-        <button type="button" id="pt-team-create" class="pt-btn">Create team</button>
+        <button type="submit" id="pt-team-create" class="pt-btn">Create team</button>
       </div>
+    </form>
+  </div>
+  <div id="pt-team-leader" class="pt-team-leader" hidden>
+    <h3 class="pt-sub">Leader tools</h3>
+    <p class="note">You manage the team, not its members' data: you never see a member list or anyone's records. Type a member's username to hand over leadership or remove them.</p>
+    <form id="pt-leader-form" class="pt-field" novalidate>
+      <label for="pt-leader-username">Member's username</label>
+      <div class="pt-inline">
+        <input type="text" id="pt-leader-username" maxlength="30" autocomplete="off" spellcheck="false">
+        <button type="button" id="pt-team-transfer" class="pt-btn">Make leader</button>
+        <button type="button" id="pt-team-remove" class="pt-btn pt-btn-quiet">Remove from team</button>
+      </div>
+    </form>
+    <div class="pt-inline pt-team-actions">
+      <button type="button" id="pt-team-newcode" class="pt-btn pt-btn-quiet">New join code</button>
+      <button type="button" id="pt-team-disband" class="pt-btn pt-btn-danger">Disband team</button>
     </div>
+  </div>
+  <div id="pt-team-member" class="pt-inline pt-team-actions" hidden>
+    <button type="button" id="pt-team-leave" class="pt-btn pt-btn-quiet">Leave team</button>
   </div>
   <p id="pt-team-msg" class="pt-msg" role="status" aria-live="polite"></p>
   <label class="pt-check"><input type="checkbox" id="pt-show-sample"> Show sample data (demo only, not real students)</label>

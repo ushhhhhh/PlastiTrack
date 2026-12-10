@@ -701,67 +701,151 @@ async function api(method, url, body) {
   return r.json();
 }
 
-test("campus: register team, join it, appear on leaderboard after 2 saves", async () => {
-  const acct = await account(); const id = acct.id;
+const hidden = (page, id) => page.$(id).hidden === true;
+const codeShown = (page) => (page.text("pt-team-status").match(/Join code: ([2-9A-Z]{4}-[2-9A-Z]{4})/) || [])[1];
+
+test("campus: create a team and lead it, ranked after 2 saves, a classmate joins with the code", async () => {
+  const leader = await account();
   const team = "Team " + freshId("t");
-  const page = makePage({ user: acct });
+  const page = makePage({ user: leader });
   await page.settle();
   assert.match(page.text("pt-team-status"), /not in a team yet/);
+  assert.ok(!hidden(page, "pt-team-forms") && hidden(page, "pt-team-leader") && hidden(page, "pt-team-member"));
   page.$("pt-team-name").value = "  " + team + "  ";
-  page.$("pt-team-create").click(); await page.settle();
+  page.$("pt-create-form").dispatch("submit"); await page.settle();
   assert.deepStrictEqual(posts(page, "/api/campus/teams")[0].body, { name: team });
-  assert.match(page.text("pt-team-msg"), /registered/);
-  const option = page.$("pt-team-select").options.find((o) => o.textContent.startsWith(team));
-  assert.ok(option, "new team offered in the dropdown");
-  assert.strictEqual(page.$("pt-team-select").value, option.value, "new team pre-selected");
-  page.$("pt-team-join").click(); await page.settle();
-  assert.deepStrictEqual(posts(page, "/api/campus/join")[0].body, { user_id: id, team_id: Number(option.value) });
-  assert.match(page.text("pt-team-status"), new RegExp("Your team: " + team));
-  assert.strictEqual(page.$("pt-team-join").disabled, true, "one team per student");
+  assert.match(page.text("pt-team-msg"), /created and you lead it/);
+  assert.match(page.text("pt-team-status"), new RegExp("Your team: " + team + ".*1 member.*you lead this team"));
+  const code = codeShown(page);
+  assert.ok(code, "the leader sees the join code");
+  assert.ok(page.text("pt-team-msg").includes(code), "code repeated in the success message");
+  assert.ok(hidden(page, "pt-team-forms") && !hidden(page, "pt-team-leader") && hidden(page, "pt-team-member"));
   assert.match(page.text("pt-leaderboard"), new RegExp("Not ranked yet.*" + team));
 
   page.$("go").click(); await page.settle(); page.$("pt-save").click(); await page.settle();
   page.setInputs(LOWER); page.$("go").click(); await page.settle(); page.$("pt-save").click(); await page.settle();
-  const rows = page.findAll(page.$("pt-leaderboard"), (e) => e.tagName === "TR");
-  const row = rows.find((r) => r.textContent.includes(team));
+  const row = page.findAll(page.$("pt-leaderboard"), (e) => e.tagName === "TR").find((r) => r.textContent.includes(team));
   assert.ok(row, "team ranked after two saves");
   assert.match(row.textContent, /81\.1% less/);
   assert.match(row.textContent, /1 of 1/);
   assert.match(page.text("pt-leaderboard"), /How ranking works/);
   assert.match(page.text("pt-summary"), /saved footprints/);
+
+  // A classmate joins with the code (any case, with or without the dash).
+  const mate = makePage({ user: await account() });
+  await mate.settle();
+  mate.$("pt-join-code").value = " " + code.toLowerCase() + " ";
+  mate.$("pt-join-form").dispatch("submit"); await mate.settle();
+  assert.deepStrictEqual(posts(mate, "/api/campus/join")[0].body, { join_code: code.replace("-", "") });
+  assert.match(mate.text("pt-team-msg"), new RegExp("You joined " + team));
+  assert.match(mate.text("pt-team-status"), new RegExp("2 members.*leader: " + leader.username));
+  assert.strictEqual(codeShown(mate), undefined, "members never see the join code");
+  assert.ok(hidden(mate, "pt-team-forms") && hidden(mate, "pt-team-leader") && !hidden(mate, "pt-team-member"));
+  assert.strictEqual(mate.$("pt-join-code").value, "");
+});
+
+test("campus: wrong or malformed join codes explain what to do", async () => {
+  const page = makePage({ user: await account() });
+  await page.settle();
+  page.$("pt-join-code").value = "abc";
+  page.$("pt-join-form").dispatch("submit");
+  assert.match(page.text("pt-team-msg"), /8 letters and digits/);
+  assert.strictEqual(posts(page, "/api/campus/join").length, 0, "malformed code never sent");
+  page.$("pt-join-code").value = "ZZZZ-ZZZZ";
+  page.$("pt-join-form").dispatch("submit"); await page.settle();
+  assert.match(page.text("pt-team-msg"), /doesn't match any team/);
+  assert.match(page.text("pt-team-status"), /not in a team yet/);
+});
+
+test("campus: leader tools ask first, hand over, new code, leave and disband", async () => {
+  const leader = await account(), mateAcct = await account();
+  const team = "Lead " + freshId("l");
+  const page = makePage({ user: leader });
+  await page.settle();
+  let answer = true;
+  const asked = [];
+  page.ctx.confirm = (q) => { asked.push(q); return answer; };
+  page.$("pt-team-name").value = team; page.$("pt-create-form").dispatch("submit"); await page.settle();
+  const code = codeShown(page);
+
+  // New code: cancelled first (nothing sent), then confirmed.
+  answer = false;
+  page.$("pt-team-newcode").click(); await page.settle();
+  assert.strictEqual(posts(page, "/api/campus/my-team/new-code").length, 0);
+  answer = true;
+  page.$("pt-team-newcode").click(); await page.settle();
+  const code2 = codeShown(page);
+  assert.ok(code2 && code2 !== code, "a new code is shown");
+  assert.match(page.text("pt-team-msg"), new RegExp("New join code: " + code2));
+
+  // A username is needed for hand-over / removal.
+  page.$("pt-team-transfer").click();
+  assert.match(page.text("pt-team-msg"), /Type the member's username first/);
+  page.$("pt-leader-username").value = "not-a-member-" + freshId("n");
+  page.$("pt-team-remove").click(); await page.settle();
+  assert.match(page.text("pt-team-msg"), /No member of your team has that username/);
+
+  const mate = makePage({ user: mateAcct });
+  await mate.settle();
+  mate.$("pt-join-code").value = code2; mate.$("pt-join-form").dispatch("submit"); await mate.settle();
+
+  // Hand over leadership: the old leader becomes a member and can leave.
+  page.$("pt-leader-username").value = mateAcct.username;
+  page.$("pt-team-transfer").click(); await page.settle();
+  assert.match(asked[asked.length - 1], /Make ".*" the team leader/);
+  assert.deepStrictEqual(posts(page, "/api/campus/my-team/leader")[0].body, { username: mateAcct.username });
+  assert.match(page.text("pt-team-status"), new RegExp("leader: " + mateAcct.username));
+  assert.strictEqual(codeShown(page), undefined);
+  assert.ok(hidden(page, "pt-team-leader") && !hidden(page, "pt-team-member"));
+  page.$("pt-team-leave").click(); await page.settle();
+  assert.match(page.text("pt-team-msg"), new RegExp("You left " + team));
+  assert.match(page.text("pt-team-status"), /not in a team yet/);
+
+  // Disband: the new leader must type the team's name.
+  mate.ctx.PlastiIntegration.refreshAll(); await mate.settle();
+  assert.ok(!hidden(mate, "pt-team-leader"), "the new leader gets the tools");
+  mate.ctx.prompt = () => null;                       // cancelled
+  mate.$("pt-team-disband").click(); await mate.settle();
+  assert.strictEqual(posts(mate, "/api/campus/my-team/disband").length, 0);
+  mate.ctx.prompt = () => "wrong name";
+  mate.$("pt-team-disband").click(); await mate.settle();
+  assert.match(mate.text("pt-team-msg"), /Type the team's name exactly/);
+  mate.ctx.prompt = () => team.toLowerCase();
+  mate.$("pt-team-disband").click(); await mate.settle();
+  assert.match(mate.text("pt-team-msg"), new RegExp("Team \"" + team + "\" was disbanded"));
+  assert.match(mate.text("pt-team-status"), /not in a team yet/);
+  assert.doesNotMatch(mate.text("pt-leaderboard"), new RegExp(team));
 });
 
 test("campus: duplicate team and reserved [SAMPLE] names give clear messages", async () => {
+  const team = "Dup " + freshId("d");
+  const first = makePage({ user: await account() });
+  await first.settle();
+  first.$("pt-team-name").value = team; first.$("pt-create-form").dispatch("submit"); await first.settle();
   const page = makePage({ user: await account() });
   await page.settle();
-  const team = "Dup " + freshId("d");
-  page.$("pt-team-name").value = team; page.$("pt-team-create").click(); await page.settle();
-  page.$("pt-team-name").value = team.toUpperCase(); page.$("pt-team-create").click(); await page.settle();
+  page.$("pt-team-name").value = team.toUpperCase(); page.$("pt-create-form").dispatch("submit"); await page.settle();
   assert.match(page.text("pt-team-msg"), /already exists/);
-  page.$("pt-team-name").value = "[Sample] Fake"; page.$("pt-team-create").click(); await page.settle();
+  page.$("pt-team-name").value = "[Sample] Fake"; page.$("pt-create-form").dispatch("submit"); await page.settle();
   assert.match(page.text("pt-team-msg"), /reserved/);
-  assert.strictEqual(posts(page, "/api/campus/teams").length, 2, "reserved name never sent");
-  page.$("pt-team-name").value = "x"; page.$("pt-team-create").click();
+  assert.strictEqual(posts(page, "/api/campus/teams").length, 1, "reserved name never sent");
+  page.$("pt-team-name").value = "x"; page.$("pt-create-form").dispatch("submit");
   assert.match(page.text("pt-team-msg"), /2-60 characters/);
 });
 
-test("campus: join without ID or team selection explains what to do", async () => {
+test("campus: signed out, the team forms are hidden and explain what to do", async () => {
   const page = makePage();
   await page.settle();
-  assert.strictEqual(page.$("pt-team-join").disabled, true);
-  assert.match(page.text("pt-team-status"), /Sign in above to join a team/);
+  assert.ok(hidden(page, "pt-team-forms") && hidden(page, "pt-team-leader") && hidden(page, "pt-team-member"));
+  assert.match(page.text("pt-team-status"), /Sign in above to create or join a team/);
 });
 
 test("XSS: a team name with HTML is shown as plain text everywhere", async () => {
   const evil = '<img src=x onerror="alert(1)"> ' + freshId("x");
   const ownerAcct = await account();
-  await api("POST", "/api/campus/teams", { name: evil });
+  await api("POST", "/api/campus/teams", { user_id: ownerAcct.id, name: evil });
   const page = makePage({ user: ownerAcct });
   await page.settle();
-  const option = page.$("pt-team-select").options.find((o) => o.textContent.includes("<img"));
-  assert.ok(option, "name shown literally in dropdown");
-  page.$("pt-team-select").value = option.value;
-  page.$("pt-team-join").click(); await page.settle();
   assert.ok(page.text("pt-team-status").includes(evil));
   assert.ok(page.text("pt-leaderboard").includes(evil));
   const imgs = page.findAll(page.doc.getElementById("pt-campus"), (e) => e.tagName === "IMG");
@@ -786,8 +870,6 @@ test("sample data: hidden by default, labelled when shown, never joinable", asyn
   page.ctx.PlastiIntegration.refreshAll(); await page.settle();
   assert.doesNotMatch(page.text("pt-leaderboard"), /\[SAMPLE\]/, "still hidden after seeding");
   assert.doesNotMatch(page.text("pt-summary"), /SAMPLE demo data/);
-  assert.ok(!page.$("pt-team-select").options.some((o) => /\[SAMPLE\]/.test(o.textContent)),
-            "sample teams never offered for joining");
 
   page.$("pt-show-sample").checked = true; page.$("pt-show-sample").dispatch("change"); await page.settle();
   assert.match(page.text("pt-leaderboard"), /\[SAMPLE\] Green Warriors/);

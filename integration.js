@@ -199,6 +199,7 @@
     });
     var trend = $("pt-trend");
     if (trend) { clear(trend); }
+    ["pt-team-forms", "pt-team-leader", "pt-team-member"].forEach(function (id) { show($(id), false); });
   }
 
   function refreshUser() {
@@ -686,7 +687,7 @@
 
   /* ------------------------------------------------- 6. passport --- */
 
-  var passportListeners = [];   // e.g. campus team status (section 7)
+  var passportListeners = [];   // other sections that use the passport
 
   function loadPassport(userId) {
     var box = $("pt-passport");
@@ -759,94 +760,161 @@
   /* ------------------------------------------ 7. campus challenge --- */
 
   state.team = null;
-  state.preferredTeamId = "";
   var SAMPLE_TEAM_PREFIX = "[sample]";
 
-  function renderTeamStatus(passport, userId) {
-    var box = $("pt-team-status"), join = $("pt-team-join");
+  /* Join codes are shown as XXXX-XXXX; the server ignores the dash. */
+  function fmtCode(code) {
+    return code && code.length === 8 ? code.slice(0, 4) + "-" + code.slice(4) : (code || "");
+  }
+
+  /* Ask before anything that cannot be undone (window.confirm/prompt). */
+  function ask(question) {
+    return typeof window.confirm === "function" ? window.confirm(question) : true;
+  }
+
+  function renderTeam(team, userId) {
+    var box = $("pt-team-status");
     if (!box) { return; }
-    state.team = passport && passport.team ? passport.team : null;
+    state.team = team || null;
+    var isLeader = !!(team && team.role === "leader");
+    show($("pt-team-forms"), !!userId && !team);
+    show($("pt-team-leader"), isLeader);
+    show($("pt-team-member"), !!team && !isLeader);
     if (!userId) {
-      showIn(box, note("Sign in above to join a team."));
-    } else if (!state.team) {
-      showIn(box, note("\"" + userId + "\" is not in a team yet. Each student can join one team."));
-    } else {
-      var p = el("p", "note");
-      append(p, "Your team: ", el("b", null, state.team.team_name),
-             state.team.team_is_sample ? sampleTag() : null,
-             " (joined " + fmtDate(state.team.joined_at) + "). Switching teams isn't supported yet.");
-      showIn(box, p);
+      showIn(box, note("Sign in above to create or join a team."));
+      return;
     }
-    if (join) { join.disabled = !userId || !!state.team; }
-  }
-  passportListeners.push(renderTeamStatus);
-
-  function loadTeams() {
-    var select = $("pt-team-select");
-    if (!select) { return; }
-    API.getTeams().then(function (data) {
-      // Decide the selection when the response arrives, so overlapping
-      // reloads cannot undo the pre-selection of a newly created team.
-      var previous = state.preferredTeamId || select.value;
-      // Sample teams only accept sample users, so they are never offered here.
-      var teams = data.teams.filter(function (t) { return !t.is_sample; });
-      clear(select);
-      var first = el("option", null, teams.length ? "Choose a team…" : "No teams yet. Register one below.");
-      first.value = "";
-      append(select, first);
-      teams.forEach(function (t) {
-        var option = el("option", null, t.name + " (" + t.member_count + " member" +
-                        (t.member_count === 1 ? "" : "s") + ")");
-        option.value = String(t.id);
-        append(select, option);
-      });
-      var stillThere = teams.some(function (t) { return String(t.id) === previous; });
-      select.value = stillThere ? previous : "";
-      if (stillThere && previous === state.preferredTeamId) { state.preferredTeamId = ""; }
-    }).catch(function (err) {
-      clear(select);
-      var option = el("option", null, "Teams unavailable");
-      option.value = "";
-      append(select, option);
-      setMsg($("pt-team-msg"), "Teams unavailable: " + errorText(err), "error");
-    });
+    if (!team) {
+      showIn(box, note("You're not in a team yet. Join with the code your team leader gives you, " +
+                       "or create a team and share its code. Each student can be in one team."));
+      return;
+    }
+    var p = el("p", "note");
+    append(p, "Your team: ", el("b", null, team.team_name),
+           team.team_is_sample ? sampleTag() : null,
+           " · " + team.member_count + " member" + (team.member_count === 1 ? "" : "s") +
+           " · " + (isLeader ? "you lead this team" :
+                    team.leader_username ? "leader: " + team.leader_username :
+                    "no leader yet (ask your project coordinator)") +
+           " · joined " + fmtDate(team.joined_at) + ".");
+    var nodes = [p];
+    if (isLeader && team.join_code) {
+      var code = el("p", "note");
+      append(code, "Join code: ", el("span", "pt-code", fmtCode(team.join_code)),
+             " Share it only with classmates who should join.");
+      nodes.push(code);
+    }
+    showIn.apply(null, [box].concat(nodes));
   }
 
-  function onJoinTeam() {
-    var msg = $("pt-team-msg"), select = $("pt-team-select"), button = $("pt-team-join");
-    if (!state.online) { setMsg(msg, "Start the PlastiTrack server to join a team.", "error"); return; }
+  function loadMyTeam(userId) {
+    if (!$("pt-team-status")) { return; }
+    if (!userId) { renderTeam(null, ""); return; }
+    API.myTeam().then(forUser(userId, function (data) {
+      renderTeam(data.team, userId);
+    })).catch(forUser(userId, function (err) {
+      showIn($("pt-team-status"), note("Team unavailable: " + errorText(err)));
+    }));
+  }
+  userLoaders.push(loadMyTeam);
+
+  /* Run a team action: disable its button, show the outcome, reload. */
+  function teamAction(button, call, success) {
+    var msg = $("pt-team-msg");
+    if (!state.online) { setMsg(msg, "Start the PlastiTrack server first.", "error"); return; }
     if (!state.userId) { setMsg(msg, "Sign in above first.", "error"); return; }
-    if (!select.value) { setMsg(msg, "Choose a team from the list first.", "error"); return; }
-    button.disabled = true;
-    API.joinTeam(state.userId, Number(select.value)).then(function (m) {
-      setMsg(msg, "\"" + m.user_id + "\" joined " + m.team_name + ".", "success");
+    if (button) { button.disabled = true; }
+    call().then(function (result) {
+      if (button) { button.disabled = false; }
+      setMsg(msg, success(result), "success");
       refreshAll();
     }).catch(function (err) {
-      setMsg(msg, "Could not join: " + errorText(err), "error");
-      button.disabled = false;
+      if (button) { button.disabled = false; }
+      setMsg(msg, errorText(err), "error");
     });
   }
 
-  function onCreateTeam() {
-    var msg = $("pt-team-msg"), input = $("pt-team-name"), button = $("pt-team-create");
+  function onJoinTeam(e) {
+    if (e) { e.preventDefault(); }
+    var input = $("pt-join-code");
+    var code = String(input.value || "").replace(/[\s-]/g, "").toUpperCase();
+    if (code.length !== 8) {
+      setMsg($("pt-team-msg"), "A join code has 8 letters and digits, e.g. K7MQ-3XRB.", "error"); return;
+    }
+    teamAction($("pt-team-join"), function () { return API.joinTeam(code); }, function (team) {
+      input.value = "";
+      return "You joined " + team.team_name + ".";
+    });
+  }
+
+  function onCreateTeam(e) {
+    if (e) { e.preventDefault(); }
+    var msg = $("pt-team-msg"), input = $("pt-team-name");
     var name = String(input.value || "").trim();
-    if (!state.online) { setMsg(msg, "Start the PlastiTrack server to register a team.", "error"); return; }
     if (name.length < 2 || name.length > 60) {
       setMsg(msg, "Team names must be 2-60 characters.", "error"); return;
     }
     if (name.toLowerCase().indexOf(SAMPLE_TEAM_PREFIX) === 0) {
       setMsg(msg, "Names starting with \"[SAMPLE]\" are reserved for demo data.", "error"); return;
     }
-    button.disabled = true;
-    API.createTeam(name).then(function (team) {
-      button.disabled = false;
+    teamAction($("pt-team-create"), function () { return API.createTeam(name); }, function (team) {
       input.value = "";
-      setMsg(msg, "Team \"" + team.name + "\" registered. It is selected above: click \"Join team\" to join it.", "success");
-      state.preferredTeamId = String(team.id);
-      refreshGlobal();   // reloads the team list (and selects the new team)
-    }).catch(function (err) {
-      button.disabled = false;
-      setMsg(msg, "Could not register team: " + errorText(err), "error");
+      return "Team \"" + team.team_name + "\" created and you lead it. Share the join code " +
+             fmtCode(team.join_code) + " with classmates who should join.";
+    });
+  }
+
+  function leaderUsername() {
+    var value = String($("pt-leader-username").value || "").trim();
+    if (!value) { setMsg($("pt-team-msg"), "Type the member's username first.", "error"); }
+    return value;
+  }
+
+  function onTransfer() {
+    var username = leaderUsername();
+    if (!username || !ask("Make \"" + username + "\" the team leader? You will become an ordinary member.")) { return; }
+    teamAction($("pt-team-transfer"), function () { return API.transferLeadership(username); }, function () {
+      $("pt-leader-username").value = "";
+      return username + " now leads the team.";
+    });
+  }
+
+  function onRemove() {
+    var username = leaderUsername();
+    if (!username || !ask("Remove \"" + username + "\" from the team? Their own records are not affected. " +
+                          "A new join code will be issued.")) { return; }
+    teamAction($("pt-team-remove"), function () { return API.removeMember(username); }, function (team) {
+      $("pt-leader-username").value = "";
+      return username + " was removed. The new join code is " + fmtCode(team.join_code) + ".";
+    });
+  }
+
+  function onNewCode() {
+    if (!ask("Issue a new join code? The current code will stop working.")) { return; }
+    teamAction($("pt-team-newcode"), function () { return API.newTeamCode(); }, function (team) {
+      return "New join code: " + fmtCode(team.join_code) + ".";
+    });
+  }
+
+  function onDisband() {
+    var team = state.team;
+    if (!team) { return; }
+    var typed = typeof window.prompt === "function"
+      ? window.prompt("This deletes the team \"" + team.team_name + "\" for every member (their own " +
+                      "records are kept). Type the team's name to confirm:")
+      : null;
+    if (typed === null || typed === undefined) { return; }
+    teamAction($("pt-team-disband"), function () { return API.disbandTeam(typed); }, function (r) {
+      return "Team \"" + r.team_name + "\" was disbanded.";
+    });
+  }
+
+  function onLeave() {
+    var team = state.team;
+    if (!team || !ask("Leave " + team.team_name + "? Your own records are kept. " +
+                      "You'll need a join code to come back.")) { return; }
+    teamAction($("pt-team-leave"), function () { return API.leaveTeam(); }, function (r) {
+      return "You left " + r.team_name + ".";
     });
   }
 
@@ -908,7 +976,7 @@
     }).catch(function (err) { showIn(box, note("Leaderboard unavailable: " + errorText(err))); });
   }
 
-  globalLoaders.push(loadTeams, loadSummary, loadLeaderboard);
+  globalLoaders.push(loadSummary, loadLeaderboard);
 
   /* ----------------------------------------------------- start up --- */
 
@@ -936,14 +1004,13 @@
     on("pt-tab-signin", "click", function () { selectTab("signin"); });
     on("pt-tab-register", "click", function () { selectTab("register"); });
     selectTab("signin");
-    var teamJoin = $("pt-team-join"), teamCreate = $("pt-team-create"), teamName = $("pt-team-name");
-    if (teamJoin) { teamJoin.disabled = true; teamJoin.addEventListener("click", onJoinTeam); }
-    if (teamCreate) { teamCreate.addEventListener("click", onCreateTeam); }
-    if (teamName) {
-      teamName.addEventListener("keydown", function (e) {
-        if (e.key === "Enter") { e.preventDefault(); onCreateTeam(); }
-      });
-    }
+    on("pt-join-form", "submit", onJoinTeam);
+    on("pt-create-form", "submit", onCreateTeam);
+    on("pt-team-transfer", "click", onTransfer);
+    on("pt-team-remove", "click", onRemove);
+    on("pt-team-newcode", "click", onNewCode);
+    on("pt-team-disband", "click", onDisband);
+    on("pt-team-leave", "click", onLeave);
     var showSample = $("pt-show-sample");
     if (showSample) {
       showSample.checked = false;          // sample data hidden by default

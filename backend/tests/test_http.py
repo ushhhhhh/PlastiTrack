@@ -139,10 +139,8 @@ class DatabaseLifecycleTests(LiveServerTestCase):
                        {"user_id": "riya_22", "challenge_id": 1})
         self.live.json("POST", "/api/challenges/complete",
                        {"user_id": "riya_22", "challenge_id": 1})
-        _, team = self.live.json("POST", "/api/campus/teams",
-                                 {"name": "Persist Team"})
-        self.live.json("POST", "/api/campus/join",
-                       {"user_id": "riya_22", "team_id": team["id"]})
+        self.live.json("POST", "/api/campus/teams",
+                       {"user_id": "riya_22", "name": "Persist Team"})
         _, before = self.live.json("GET", "/api/passport?user_id=riya_22")
         old_cookies = dict(self.live.cookies)
 
@@ -240,21 +238,78 @@ class ConcurrencyRegressionTests(LiveServerTestCase):
                          1)
 
     def test_concurrent_duplicate_team_creation(self):
+        self.live.session_cookie("racer_1")          # sign in beforehand
         codes = burst(lambda: self.live.json(
-            "POST", "/api/campus/teams", {"name": "Race Team"})[0])
+            "POST", "/api/campus/teams",
+            {"user_id": "racer_1", "name": "Race Team"})[0])
         self.assertNotIn(500, codes)
         self.assertEqual(codes.count(201), 1, codes)
 
-    def test_concurrent_duplicate_team_join(self):
-        _, team = self.live.json("POST", "/api/campus/teams",
-                                 {"name": "Race Team"})
-        codes = burst(lambda: self.live.json(
-            "POST", "/api/campus/join",
-            {"user_id": "racer_2", "team_id": team["id"]})[0])
+    def test_concurrent_creation_of_different_teams_by_one_student(self):
+        # One team per student: only one of the teams may be created, and
+        # the refused ones must not leave empty teams behind.
+        self.live.session_cookie("racer_4")
+        names = iter(["Race %d" % i for i in range(100)])
+        lock = threading.Lock()
+
+        def create():
+            with lock:
+                name = next(names)
+            return self.live.json("POST", "/api/campus/teams",
+                                  {"user_id": "racer_4", "name": name})[0]
+        codes = burst(create)
         self.assertNotIn(500, codes)
         self.assertEqual(codes.count(201), 1, codes)
         _, teams = self.live.json("GET", "/api/campus/teams")
-        self.assertEqual(teams["teams"][0]["member_count"], 1)
+        self.assertEqual([t["member_count"] for t in teams["teams"]], [1])
+
+    def test_concurrent_duplicate_team_join(self):
+        _, team = self.live.json("POST", "/api/campus/teams",
+                                 {"user_id": "racer_lead",
+                                  "name": "Race Team"})
+        self.live.session_cookie("racer_2")
+        codes = burst(lambda: self.live.json(
+            "POST", "/api/campus/join",
+            {"user_id": "racer_2", "join_code": team["join_code"]})[0])
+        self.assertNotIn(500, codes)
+        self.assertEqual(codes.count(201), 1, codes)
+        _, teams = self.live.json("GET", "/api/campus/teams")
+        self.assertEqual(teams["teams"][0]["member_count"], 2)
+
+    def test_joins_racing_a_disband_get_clean_answers(self):
+        """Joins sent at the same instant as the leader disbands either
+        happen before it (201, then removed with the team) or after it
+        (404 wrong code) - never a conflict or a server error, and nobody
+        is left in a team that no longer exists."""
+        _, team = self.live.json("POST", "/api/campus/teams",
+                                 {"user_id": "racer_lead",
+                                  "name": "Race Team"})
+        joiners = ["joiner_%d" % i for i in range(11)]
+        for uid in joiners:
+            self.live.session_cookie(uid)            # sign in beforehand
+        pending = iter(joiners)
+        lock = threading.Lock()
+
+        def act():
+            with lock:
+                uid = next(pending, None)
+            if uid is None:
+                return ("disband", self.live.json(
+                    "POST", "/api/campus/my-team/disband",
+                    {"confirm_name": "Race Team"}, as_user="racer_lead")[0])
+            return ("join", self.live.json(
+                "POST", "/api/campus/join",
+                {"user_id": uid, "join_code": team["join_code"]})[0])
+        results = burst(act)
+        self.assertIn(("disband", 200), results)
+        join_codes = {code for kind, code in results if kind == "join"}
+        self.assertLessEqual(join_codes, {201, 404}, results)
+        _, teams = self.live.json("GET", "/api/campus/teams")
+        self.assertEqual(teams["teams"], [])
+        for uid in joiners:
+            _, mine = self.live.json("GET", "/api/campus/my-team",
+                                     as_user=uid)
+            self.assertIsNone(mine["team"])
 
     def test_concurrent_first_saves_for_new_user(self):
         codes = burst(lambda: self.live.json(

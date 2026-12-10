@@ -11,14 +11,49 @@ Versioned database migrations for PlastiTrack.
   (SQLite's online backup API, so the copy is consistent).
 * Each migration runs in one IMMEDIATE transaction together with the
   version bump: it is applied completely or not at all.
-* Migrations only ADD tables, columns and indexes. Nothing is dropped or
-  rewritten, so existing users, footprints, challenges, streaks and teams
-  are kept as they are.
+* Migrations only ADD tables, columns and indexes (plus filling in new
+  columns). Nothing is dropped or rewritten, so existing users, footprints,
+  challenges, streaks and teams are kept as they are.
 """
 
 import os
+import secrets
 import sqlite3
 from datetime import datetime, timezone
+
+# Team join codes: 8 characters without look-alikes (no 0/O, 1/I/L).
+JOIN_CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTUVWXYZ"
+JOIN_CODE_LENGTH = 8
+
+
+def new_join_code():
+    return "".join(secrets.choice(JOIN_CODE_ALPHABET)
+                   for _ in range(JOIN_CODE_LENGTH))
+
+
+def _backfill_team_leaders_and_codes(conn):
+    """Existing real teams get a join code, and their earliest-joined
+    member who has an account becomes the leader (teams with no such
+    member stay leaderless until an admin runs
+    `python -m backend.manage team-leader`). Sample teams get neither:
+    nobody can join them with a code."""
+    teams = conn.execute(
+        "SELECT id FROM teams WHERE is_sample = 0 AND join_code IS NULL"
+    ).fetchall()
+    for (team_id,) in teams:
+        leader = conn.execute(
+            """SELECT m.user_id FROM team_members m
+               JOIN accounts a ON a.user_id = m.user_id
+               WHERE m.team_id = ? ORDER BY m.joined_at, m.user_id
+               LIMIT 1""", (team_id,)).fetchone()
+        while True:
+            code = new_join_code()
+            if not conn.execute("SELECT 1 FROM teams WHERE join_code = ?",
+                                (code,)).fetchone():
+                break
+        conn.execute("UPDATE teams SET join_code = ?, leader_user_id = ? "
+                     "WHERE id = ?",
+                     (code, leader[0] if leader else None, team_id))
 
 MIGRATIONS = [
     (1, "Student accounts, legacy claim codes and sign-in rate limiting", [
@@ -54,6 +89,17 @@ MIGRATIONS = [
            )""",
         """CREATE INDEX IF NOT EXISTS idx_auth_attempts_scope_time
                ON auth_attempts(scope, attempted_at)""",
+    ]),
+    (2, "Team leaders and join codes", [
+        # The leader manages the team (join code, removing members, handing
+        # over, disbanding) but can never see or change members' records.
+        """ALTER TABLE teams ADD COLUMN leader_user_id TEXT
+               REFERENCES users(id) ON DELETE SET NULL""",
+        # Students join with this code instead of picking from a list.
+        "ALTER TABLE teams ADD COLUMN join_code TEXT",
+        """CREATE UNIQUE INDEX IF NOT EXISTS idx_teams_join_code
+               ON teams(join_code)""",
+        _backfill_team_leaders_and_codes,
     ]),
 ]
 
@@ -109,8 +155,11 @@ def migrate(conn, db_path):
             if current_version(conn) >= version:
                 conn.rollback()
                 continue
-            for sql in statements:
-                conn.execute(sql)
+            for step in statements:
+                if callable(step):       # a data step written in Python
+                    step(conn)
+                else:
+                    conn.execute(step)
             conn.execute("PRAGMA user_version = %d" % version)
             conn.commit()
         except Exception:

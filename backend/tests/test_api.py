@@ -89,14 +89,21 @@ class ApiTestCase(unittest.TestCase):
         self.assertTrue(body["challenge_completed"], body)
         return body
 
-    def make_team(self, name):
-        r = self.client.post("/api/campus/teams", json={"name": name})
+    def make_team(self, name, leader):
+        """Create a team as `leader` (who becomes its leader and first
+        member); remember its join code for join_team()."""
+        r = self.client.post("/api/campus/teams",
+                             json={"user_id": leader, "name": name})
         self.assertEqual(r.status_code, 201, r.get_json())
-        return r.get_json()["id"]
+        body = r.get_json()
+        self.__dict__.setdefault("codes", {})[body["team_id"]] = \
+            body["join_code"]
+        return body["team_id"]
 
     def join_team(self, user, team_id, status=201):
+        code = self.__dict__.get("codes", {}).get(team_id, "AAAAAAAA")
         r = self.client.post("/api/campus/join",
-                             json={"user_id": user, "team_id": team_id})
+                             json={"user_id": user, "join_code": code})
         self.assertEqual(r.status_code, status, r.get_json())
         return r.get_json()
 
@@ -584,8 +591,7 @@ class DailyStreakTests(ApiTestCase):
             "user_id": "sample_x", "challenge_id": 1}).status_code, 401)
 
     def test_checkins_never_change_measured_data_or_campus(self):
-        team = self.make_team("Streakers")
-        self.join_team("riya_22", team)
+        self.make_team("Streakers", "riya_22")
         self.save_at("riya_22", DEFAULTS, DAY0 - timedelta(days=14))
         self.save_at("riya_22", LOWER, DAY0 - timedelta(days=7))
         passport = self.client.get("/api/passport?user_id=riya_22")
@@ -698,39 +704,40 @@ class PassportTests(ApiTestCase):
 
 class CampusTests(ApiTestCase):
     def test_team_registration(self):
-        tid = self.make_team("Green Warriors")
+        tid = self.make_team("Green Warriors", "riya_22")
         self.assertEqual(self.client.post("/api/campus/teams", json={
-            "name": "green warriors"}).status_code, 409)  # case-insensitive
+            "user_id": "dev_01", "name": "green warriors"}).status_code,
+            409)  # case-insensitive
         self.assertEqual(self.client.post("/api/campus/teams", json={
-            "name": "x"}).status_code, 400)
-        self.join_team("riya_22", tid)
-        self.join_team("riya_22", tid, status=200)  # idempotent
-        other = self.make_team("Eco Rangers")
+            "user_id": "dev_01", "name": "x"}).status_code, 400)
+        self.join_team("riya_22", tid, status=200)  # already in it
+        other = self.make_team("Eco Rangers", "dev_01")
         self.join_team("riya_22", other, status=409)  # one team per user
-        self.join_team("dev_01", 999, status=404)
-        self.join_team("dev_01", "abc", status=400)
+        self.join_team("sam_9", 999, status=404)      # unknown code
+        self.assertEqual(self.client.post("/api/campus/join", json={
+            "user_id": "sam_9"}).status_code, 400)    # no code
         teams = self.client.get("/api/campus/teams").get_json()["teams"]
         self.assertEqual({t["name"]: t["member_count"] for t in teams},
-                         {"Green Warriors": 1, "Eco Rangers": 0})
+                         {"Green Warriors": 1, "Eco Rangers": 1})
+        # The public list never shows codes or leaders.
+        self.assertNotIn("join_code", str(teams))
+        self.assertNotIn("leader", str(teams))
 
     def test_leaderboard_and_summary(self):
-        a = self.make_team("Alpha")
-        b = self.make_team("Beta")
-        c = self.make_team("Gamma")
+        a = self.make_team("Alpha", "riya_22")
+        self.make_team("Beta", "sam_9")
+        self.make_team("Gamma", "lee_7")
         # Alpha: riya 211.5 -> 40 (-81.09 %), dev 211.5 -> 211.5 (0 %)
-        for user in ("riya_22", "dev_01"):
-            self.join_team(user, a)
+        self.join_team("dev_01", a)
         self.save("riya_22", DEFAULTS)
         self.save("riya_22", LOWER)
         self.save("dev_01", DEFAULTS)
         self.save("dev_01", DEFAULTS)
         # Beta: sam 211.5 -> 105.75 (-50 %)
-        self.join_team("sam_9", b)
         self.save("sam_9", DEFAULTS)
         self.save("sam_9", {"bottle": 3.5, "bag": 2.5, "straw": 1.5,
                             "cutlery": 1, "box": 1, "cup": 2, "wrap": 3})
         # Gamma: one record only -> unranked
-        self.join_team("lee_7", c)
         self.save("lee_7", DEFAULTS)
         # Completed challenges must not affect the ranking.
         for cid in range(1, 6):
@@ -766,7 +773,7 @@ class CampusTests(ApiTestCase):
                                               is_sample=True)
             campus_service.join_team(db, "sample_x", team["id"],
                                      is_sample=True)
-        self.make_team("Real Team")
+        self.make_team("Real Team", "riya_22")
         board = self.client.get("/api/campus/summary").get_json()
         self.assertTrue(board["contains_sample_data"])
         flagged = {t["team_name"]: t["is_sample"] for t in board["teams"]}
@@ -790,7 +797,7 @@ class SampleSeparationRegressionTests(ApiTestCase):
             self.save(user, DEFAULTS, status=401)
             self.assertEqual(self.client.post("/api/challenges/join", json={
                 "user_id": user, "challenge_id": 1}).status_code, 401)
-        tid = self.make_team("Real Team")
+        tid = self.make_team("Real Team", "riya_22")
         self.join_team("sample_aarav", tid, status=401)
         # Individual sample records are private too (Phase 2); sample data
         # is only visible in the campus summary and leaderboard.
@@ -799,7 +806,8 @@ class SampleSeparationRegressionTests(ApiTestCase):
 
     def test_api_cannot_create_sample_named_team(self):
         for name in ("[SAMPLE] Fake", "[sample] fake"):
-            r = self.client.post("/api/campus/teams", json={"name": name})
+            r = self.client.post("/api/campus/teams",
+                                 json={"user_id": "riya_22", "name": name})
             self.assertEqual(r.status_code, 400, name)
 
     def test_real_and_sample_users_cannot_share_teams(self):
@@ -807,8 +815,13 @@ class SampleSeparationRegressionTests(ApiTestCase):
         with self.app.app_context():
             sample_team = campus_service.create_team(
                 get_db(), "[SAMPLE] Demo", is_sample=True)
-        self.join_team("riya_22", sample_team["id"], status=409)
-        real_team = self.make_team("Real Team")
+        # Sample teams have no join code, so no real student can join one.
+        self.assertIsNone(sample_team.get("join_code"))
+        with self.app.app_context():
+            with self.assertRaises(Exception):
+                campus_service.join_team(get_db(), "riya_22",
+                                         sample_team["id"])
+        real_team = self.make_team("Real Team", "dev_01")
         with self.app.app_context():
             with self.assertRaises(Exception):
                 campus_service.join_team(get_db(), "sample_x", real_team,
@@ -860,8 +873,7 @@ class SampleSeparationRegressionTests(ApiTestCase):
         import contextlib
         from backend import seed_sample_data
         self.save("riya_22", DEFAULTS)
-        tid = self.make_team("Real Team")
-        self.join_team("riya_22", tid)
+        self.make_team("Real Team", "riya_22")
         with mock.patch.dict(os.environ, {"PLASTITRACK_DB": self.db_path}), \
                 contextlib.redirect_stdout(io.StringIO()):
             seed_sample_data.seed()

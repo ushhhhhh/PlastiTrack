@@ -157,8 +157,7 @@ async function completeWithDailyCheckins(userId, challengeId) {
 test("full history: comparison, chart, passport split, campus rank match the API", async () => {
   const acct = await account(); const id = acct.id;
   const teamName = "Report Team " + freshId("t");
-  const team = await api("POST", "/api/campus/teams", { name: teamName });
-  await api("POST", "/api/campus/join", { user_id: id, team_id: team.id });
+  const team = await api("POST", "/api/campus/teams", { user_id: id, name: teamName });
   const p = page({ user: acct });
   await p.settle();
   await saveViaUi(p, DEFAULTS);
@@ -198,15 +197,14 @@ test("full history: comparison, chart, passport split, campus rank match the API
   assert.match(text, /This is a potential saving/);
 
   const board = await api("GET", "/api/campus/leaderboard?include_sample=false");
-  const entry = board.leaderboard.find((e) => e.team_id === team.id);
+  const entry = board.leaderboard.find((e) => e.team_id === team.team_id);
   assert.ok(text.includes("Team: " + teamName));
   assert.ok(text.includes("rank " + entry.rank + " of " + board.leaderboard.length + " ranked team"));
 });
 
 test("sample data never appears, even with 'Show sample data' ticked", async () => {
   const acct = await account(); const id = acct.id;
-  const team = await api("POST", "/api/campus/teams", { name: "Real " + freshId("t") });
-  await api("POST", "/api/campus/join", { user_id: id, team_id: team.id });
+  const team = await api("POST", "/api/campus/teams", { user_id: id, name: "Real " + freshId("t") });
   execFileSync(process.env.PT_PYTHON, ["-m", "backend.seed_sample_data"],
                { cwd: ROOT, env: Object.assign({}, process.env, { PLASTITRACK_DB: process.env.PT_DB }) });
   try {
@@ -235,8 +233,7 @@ test("sample data never appears, even with 'Show sample data' ticked", async () 
 test("XSS: HTML in a team name is printed as plain text", async () => {
   const acct = await account(); const id = acct.id;
   const evil = '<img src=x onerror="alert(1)"> ' + freshId("x");
-  const team = await api("POST", "/api/campus/teams", { name: evil });
-  await api("POST", "/api/campus/join", { user_id: id, team_id: team.id });
+  const team = await api("POST", "/api/campus/teams", { user_id: id, name: evil });
   const p = page({ user: acct });
   await p.settle();
   await saveViaUi(p, DEFAULTS);

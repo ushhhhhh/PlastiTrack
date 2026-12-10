@@ -232,14 +232,26 @@
         });
     },
     getTeams: function () { return request("GET", "/api/campus/teams"); },
+    /* Teams: always the signed-in student's own team (session cookie). */
     createTeam: function (name, description) {
       var body = { name: name };
       if (description) { body.description = description; }
       return request("POST", "/api/campus/teams", body);
     },
-    joinTeam: function (userId, teamId) {
-      return request("POST", "/api/campus/join",
-                     { user_id: userId, team_id: teamId });
+    joinTeam: function (joinCode) {
+      return request("POST", "/api/campus/join", { join_code: joinCode });
+    },
+    myTeam: function () { return request("GET", "/api/campus/my-team"); },
+    leaveTeam: function () { return request("POST", "/api/campus/my-team/leave", {}); },
+    newTeamCode: function () { return request("POST", "/api/campus/my-team/new-code", {}); },
+    removeMember: function (username) {
+      return request("POST", "/api/campus/my-team/remove", { username: username });
+    },
+    transferLeadership: function (username) {
+      return request("POST", "/api/campus/my-team/leader", { username: username });
+    },
+    disbandTeam: function (confirmName) {
+      return request("POST", "/api/campus/my-team/disband", { confirm_name: confirmName });
     },
     getSummary: function (includeSample) {
       return request("GET", "/api/campus/summary" +

@@ -94,7 +94,7 @@ The original header and the calculator markup (sections 1–3) are kept unchange
 | **Save this week** (Calculator) and **My Dashboard** | Sign in and save the footprint you just calculated to your account, using the explicit **Save** button (Calculate never saves by itself). See whether your plastic use is going up or down, and list your saved weeks. |
 | **Eco Challenges** | Join a challenge, then check in once a day for seven days in a row (self-reported). A missed day resets the streak; after Day 7 the challenge is completed and earns its badge. Badges are labelled *Self-reported* or *Measured*. |
 | **Plastic Impact Passport** | Your saved records, latest eco score, completed challenges, change since your first save, and the cumulative estimate with its method explained. |
-| **Campus Community** | Register a team, join it (one team per student), and see campus totals and the leaderboard. Sample data is hidden unless you tick **Show sample data**, and every sample row is tagged "Sample". |
+| **Campus Community** | Create a team (you become its leader) or join one with the join code your leader gives you (one team per student), and see campus totals and the leaderboard. Sample data is hidden unless you tick **Show sample data**, and every sample row is tagged "Sample". |
 
 ### Downloadable Sustainability Report
 Open the **Sustainability Report** page and click **Download Sustainability Report**. Your browser's print window opens; choose **Save as PDF** as the destination. Chrome and Edge suggest the file name `PlastiTrack-Sustainability-Report-<id>-<date>.pdf`.
@@ -161,7 +161,17 @@ The recommendations come from a **rule-based** engine over a fixed dataset. No m
 - **Sample data** (`sample_` users) can never sign in; it is visible only inside the campus totals and leaderboard.
 - API answers are sent with `Cache-Control: no-store`, so a shared browser or a proxy never keeps a copy of someone's records.
 - If your session ends while the page is open (it expired, or you signed out on another device), the page switches to signed-out and says so. A printed report is removed from the page when the account changes.
-- Team creation and leadership come with the next step of the accounts upgrade (team leaders and joining codes).
+
+### Campus teams: leaders and join codes
+
+- **Creating a team** needs sign-in. The student who creates it becomes its **leader** and first member.
+- **Joining** works only with the team's **join code**: 8 letters and digits such as `K7MQ-3XRB` (no look-alikes such as 0/O or 1/I; case and the dash don't matter). The leader shares it in person or in the class group. There is no list to pick a team from any more. Wrong codes are limited to 10 per student per 15 minutes.
+- **One team per student.** To switch, leave your team first.
+- **What the leader can do:** see the join code, issue a new one (the old one stops working), hand over leadership to a member, remove a member, and disband the team. Hand-over and removal work by typing the member's **username**. Removing someone also issues a new code, so they can't simply rejoin.
+- **What the leader cannot do:** see a member list, or see or change anyone's footprints, challenges or badges. Removing a member or disbanding only ends team membership; everybody's own records are kept. Leaders only see the team's size. Combined team statistics come in the next step.
+- **Leaving:** a member can leave at any time. The leader must hand over leadership or disband the team first.
+- **Members** see the team's name and size, the leader's username and when they joined, but not the join code.
+- **Teams created before leaders existed** got a join code when the database was upgraded. Their earliest member with an account became the leader. If no member has an account yet, the team stays leaderless until the coordinator runs `team-leader` (see *Admin commands*).
 
 ### Daily challenge streaks
 
@@ -299,6 +309,8 @@ The database file `database\plastitrack.db` and all its tables are created autom
 .\.venv\Scripts\python.exe -m backend.manage legacy-list                 # nicknames without an account
 .\.venv\Scripts\python.exe -m backend.manage claim-code riya_22          # one-time claim code (shown once)
 .\.venv\Scripts\python.exe -m backend.manage reset-password <username>   # temporary password
+.\.venv\Scripts\python.exe -m backend.manage team-list                   # teams, join codes, leaders
+.\.venv\Scripts\python.exe -m backend.manage team-leader 1 <username>    # make a member the leader
 ```
 
 ### Optional: sample data for testing the campus features
@@ -348,9 +360,15 @@ All endpoints return JSON. Request bodies must be JSON with the header `Content-
 | POST | `/api/challenges/complete` | Kept for compatibility: same as `/checkin` (records today's check-in; it no longer completes a challenge in one click) |
 | GET | `/api/challenges/progress` | Your joined and completed challenges, plus badges (sign-in) |
 | GET | `/api/passport` | Your Plastic Impact Passport (sign-in) |
-| GET | `/api/campus/teams` | List teams |
-| POST | `/api/campus/teams` | Register a team |
-| POST | `/api/campus/join` | Register a participant in a team |
+| GET | `/api/campus/teams` | List teams (names and sizes only) |
+| POST | `/api/campus/teams` | Create a team; you become its leader (sign-in). Returns the join code |
+| POST | `/api/campus/join` | Join a team with `{"join_code": "…"}` (sign-in) |
+| GET | `/api/campus/my-team` | Your team, or `{"team": null}` (sign-in; the join code only for the leader) |
+| POST | `/api/campus/my-team/leave` | Leave your team (not while you lead it) |
+| POST | `/api/campus/my-team/new-code` | Leader: replace the join code |
+| POST | `/api/campus/my-team/remove` | Leader: `{"username": "…"}` removes a member (and issues a new code) |
+| POST | `/api/campus/my-team/leader` | Leader: `{"username": "…"}` hands over leadership |
+| POST | `/api/campus/my-team/disband` | Leader: `{"confirm_name": "<team name>"}` deletes the team (members' records are kept) |
 | GET | `/api/campus/summary[?include_sample=false]` | Campus totals and per-team summaries |
 | GET | `/api/campus/leaderboard[?include_sample=false]` | Team ranking |
 
@@ -415,10 +433,11 @@ Invoke-RestMethod -Method Post -Uri "$api/challenges/checkin" -ContentType "appl
 Invoke-RestMethod "$api/passport" -WebSession $s | ConvertTo-Json -Depth 6
 
 # Campus
-Invoke-RestMethod -Method Post -Uri "$api/campus/teams" -ContentType "application/json" `
+# Create a team (you lead it); the answer includes its join_code. A classmate
+# signed in with their own session joins with:  -Body '{"join_code":"K7MQ-3XRB"}'
+Invoke-RestMethod -Method Post -Uri "$api/campus/teams" -ContentType "application/json" -WebSession $s `
   -Body '{"name":"Green Warriors","description":"FYBSc EVS group"}'
-Invoke-RestMethod -Method Post -Uri "$api/campus/join" -ContentType "application/json" -WebSession $s `
-  -Body '{"team_id":1}'
+Invoke-RestMethod "$api/campus/my-team" -WebSession $s
 Invoke-RestMethod "$api/campus/summary" | ConvertTo-Json -Depth 6
 Invoke-RestMethod "$api/campus/leaderboard" | ConvertTo-Json -Depth 6
 ```
@@ -457,7 +476,7 @@ The passport also shows `annualised_reduction_kg_if_sustained`. This is a yearly
 | `challenges` | `id` PK, `slug` (unique), `title`, `description`, `related_item`, `duration_days` |
 | `user_challenges` | `user_id` → users, `challenge_id` → challenges, `status` (`joined`/`completed`), `joined_at`, `completed_at` (PK: user_id + challenge_id) |
 | `challenge_checkins` | `user_id` → users, `challenge_id` → challenges, `checkin_date` (YYYY-MM-DD, server calendar day), `streak_day` (1–7), `journey` (1st, 2nd… attempt), `created_at`. **UNIQUE (user_id, challenge_id, checkin_date)**: one check-in per day, enforced by SQLite. Rows are kept when a streak breaks. |
-| `teams` | `id` PK, `name` (unique, case-insensitive), `description`, `is_sample`, `created_at` |
+| `teams` | `id` PK, `name` (unique, case-insensitive), `description`, `is_sample`, `created_at`, `leader_user_id` → users, `join_code` (unique; none for sample teams) |
 | `team_members` | `user_id` PK → users (one team per user), `team_id` → teams, `joined_at` |
 | `accounts` | `user_id` PK → users (the PlastiTrack ID), `username` (unique, case-insensitive), `password_hash` (scrypt), `session_version`, `created_at`, `last_login_at`, `password_changed_at` |
 | `legacy_claims` | `user_id` PK → users, `code_hash`, `created_at`, `expires_at`, `used_at` (one-time codes for earlier nicknames) |
@@ -475,15 +494,16 @@ Badges are not stored. They are calculated from the tables above every time, so 
 
 (`.\.venv\Scripts\python.exe -m pytest backend/tests` also works if pytest is installed.)
 
-There are 147 Python tests in six files:
+There are 169 Python tests in seven files:
 - `test_calculations.py` checks the formulas.
 - `test_api.py` uses the Flask test client. Its daily-streak tests use a simulated server clock to cover check-ins day by day, same-day duplicates, missed-day resets, badges only after 7 consecutive days, no duplicate badges, independent users, and no effect on measured data or the campus ranking.
 - `test_auth.py` covers student accounts: registration rules, hashed passwords, sign-in and sign-out, rate limits, session cookie flags, stolen/tampered/expired cookies, password changes, cross-site requests, legacy claim codes, the admin commands, database migrations (with backup and rollback) and the secret key.
 - `test_privacy.py` checks that records stay private: as one student it tries every personal-data endpoint against another student, and as a signed-out visitor. It confirms 401/403, that no data leaks and that the database is unchanged; it also covers unclaimed nicknames, sample data, ended sessions and that public endpoints stay public. (`accounts_helper.py` gives the older API tests a real signed-in session for each test user.)
+- `test_teams.py` covers teams: creating makes you leader, joining only with the code (any case, wrong codes rate limited), one team per student, leader-only actions refused for members and outsiders, removing and handing over by username, leaving and disbanding, that members never see the code or a member list, that nothing a leader does changes anyone's records, the database upgrade for existing teams and the `team-list` / `team-leader` admin commands.
 - `test_http.py` starts a real multi-threaded HTTP server on a free port, so it can test concurrent requests and server restarts.
 - `test_frontend_js.py` runs the Node.js frontend tests:
-  - `js/api_js_test.js` has 14 checks of the API helper.
-  - `js/integration_js_test.js` has 27 end-to-end checks, including creating an account, signing out and in through the forms, changing a password and claiming an earlier nickname. It loads the real `script.js`, `api.js` and `integration.js` into one page and talks to a real Flask server. It proves the original calculator's output is identical with the integration loaded, that saving is explicit and happens once per calculation, that sample data is hidden by default, and that team names containing HTML are shown as plain text.
+  - `js/api_js_test.js` has 15 checks of the API helper.
+  - `js/integration_js_test.js` has 29 end-to-end checks, including creating an account, signing out and in through the forms, changing a password, claiming an earlier nickname, and creating, joining, leading, leaving and disbanding a team. It loads the real `script.js`, `api.js` and `integration.js` into one page and talks to a real Flask server. It proves the original calculator's output is identical with the integration loaded, that saving is explicit and happens once per calculation, that sample data is hidden by default, and that team names containing HTML are shown as plain text.
 
   - `js/report_js_test.js` has 11 checks of the Sustainability Report against a real Flask server:
     - every figure matches the API;
@@ -506,7 +526,7 @@ There are 147 Python tests in six files:
 If Node.js is not installed, the JavaScript tests are skipped.
 
 The tests use temporary database files and never touch `database\plastitrack.db`. They cover:
-- **Real HTTP:** persistence after a server restart, creation of a missing database folder, concurrent duplicate requests (joins, completions, team creation, team joins, first saves) never causing a 500 or a double completion, the 413 size limit, and static file content types.
+- **Real HTTP:** persistence after a server restart, creation of a missing database folder, concurrent duplicate requests (joins, completions, team creation, one student creating several teams at once, team joins, first saves) never causing a 500 or a double completion, the 413 size limit, and static file content types.
 - **Data integrity:** a failed save leaves no partial rows, users cannot see each other's data, sample and real data stay separated, and the seed script refuses to touch real users.
 - **Calculations:** hand-calculated results, JavaScript-style rounding, the zero-usage case and the eco-score floor at 0.
 - **Comparison with the original frontend:** the dataset is checked against `script.js` text. If Node.js is installed, the **original `script.js` is executed** for 10 input sets and every displayed number must match.
@@ -515,7 +535,7 @@ The tests use temporary database files and never touch `database\plastitrack.db`
 - **History comparisons:** increasing, decreasing, unchanged and insufficient data.
 - **Challenges:** joining (by id and by slug), completing, error cases (409/404/400) and badges, including proof that completing challenges adds no savings.
 - **Passport:** record counts, latest score, change since baseline and the cumulative-reduction estimate (positive and negative).
-- **Campus:** team registration rules, leaderboard ranking and averages, unranked teams, summaries, and sample-data flagging and filtering.
+- **Campus:** team creation and join-code rules, leaderboard ranking and averages, unranked teams, summaries, and sample-data flagging and filtering.
 - **Error handling:** JSON 404/405/500 responses, and checks that private files are not served.
 
 ---
@@ -529,17 +549,18 @@ The tests use temporary database files and never touch `database\plastitrack.db`
 - **Missing database:** the database file, its folder and all tables are recreated on start-up if they are missing. `/api/health` returns 503 if tables disappear while the server is running.
 
 ## Limitations
-- Teams do not have leaders or joining codes yet: any signed-in student can join any team from the list, and anyone can register a team name (next step of the accounts upgrade).
+- Anyone who has a team's join code can join until the leader issues a new one, so leaders should share it only with their group.
+- A leader who forgets a member's username can't look it up in PlastiTrack (there is deliberately no member list); they ask the member.
 - A team with only one or two members who have data shows figures on the public leaderboard that are close to those members' own results; a minimum team size for ranking comes with the team statistics step.
 - User ids are case-sensitive. The frontend integration should normalise them (for example, lowercase) before sending.
 - The backend rejects quantities above 10 000 per item per week. The original frontend does not limit this, so the integration step should validate the same way or show the backend's error message.
 - The API must be called from the same origin: open the page at `http://127.0.0.1:5000/`, not by double-clicking `index.html`. CORS is not enabled. When opened from disk, the calculator still works and the status bar shows how to start the server.
 - Normal printing (Ctrl+P) prints the page you are viewing, without the navigation. Before the pages existed, it printed the whole site at once. The Sustainability Report is unaffected.
 - On a shared computer, sign out when you finish: the session lasts 14 days otherwise.
-- There is no way yet to leave or switch teams, or to delete a saved week.
+- There is no way yet to delete a saved week.
 - The Sustainability Report is created by your browser's print window ("Save as PDF"). The server does not create PDF files itself, so the exact look can differ slightly between browsers. It was tested in Chrome and Edge.
 - The report is created only for the signed-in student, from their own records.
 - All data is **self-entered**. Weekly quantities are not verified, so even "measured" footprints are estimates from what users report.
 - Item weights and the 3.0 CO₂e factor are approximate project assumptions.
-- One team per user; there is no endpoint yet for leaving or switching teams.
+- One team per student; to switch, leave the current team and join another with its code.
 - The Flask development server is meant for local use only.

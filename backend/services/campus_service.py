@@ -15,11 +15,30 @@ Leaderboard rule (transparent and size-independent)
 * Teams with no comparable data are listed as "unranked", never ranked.
 * Challenge completions (self-reported) are NOT used in the ranking.
 * Teams created by the sample-data script are flagged ``is_sample: true``.
+
+Teams, leaders and join codes
+-----------------------------
+* A signed-in student creates a team and becomes its leader (and first
+  member). Each student is in at most one team.
+* Others join with the team's join code (8 characters, no look-alikes),
+  never by picking from a list. Wrong codes are rate limited.
+* The leader sees the code and can issue a new one, remove a member or hand
+  over leadership (both by username), and disband the team. The leader
+  never sees a member list or any member's records, and nothing the leader
+  does changes anyone's footprints, challenges or badges: removing a member
+  or disbanding only deletes team_members rows.
+* The leader cannot leave while leading: hand over or disband first.
+* Teams from before leaders existed may be leaderless until an admin sets
+  one (python -m backend.manage team-leader).
 """
 
+from contextlib import contextmanager
+
 from .. import models
-from ..errors import ConflictError, NotFoundError, ValidationError
-from . import footprint_service
+from ..errors import (ConflictError, ForbiddenError, NotFoundError,
+                      ValidationError)
+from ..migrations import JOIN_CODE_ALPHABET, JOIN_CODE_LENGTH, new_join_code
+from . import auth_service, footprint_service
 
 LEADERBOARD_METHOD = (
     "Teams are ranked by the average measured reduction in weekly plastic "
@@ -56,7 +75,13 @@ def _team_to_dict(row):
             "created_at": row["created_at"]}
 
 
-def create_team(db, name, description=None, is_sample=False):
+def create_team(db, name, description=None, is_sample=False,
+                leader_user_id=None):
+    """Sample teams (seed script) have no leader and no join code. Real
+    teams are created by a signed-in student (leader_user_id), who becomes
+    the leader and first member in the same transaction."""
+    if not is_sample and leader_user_id is None:
+        raise ValidationError("A real team needs a leader.")
     name = _validate_team_name(name)
     description = _validate_description(description)
     has_prefix = name.upper().startswith(SAMPLE_TEAM_PREFIX)
@@ -68,16 +93,36 @@ def create_team(db, name, description=None, is_sample=False):
     if is_sample and not has_prefix:
         raise ValidationError("Sample team names must start with '%s'."
                               % SAMPLE_TEAM_PREFIX)
-    # INSERT OR IGNORE + rowcount: duplicate names (even two requests at the
-    # same instant) become a clean 409 instead of a UNIQUE-constraint crash.
-    cur = db.execute(
-        "INSERT OR IGNORE INTO teams (name, description, is_sample, "
-        "created_at) VALUES (?, ?, ?, ?)",
-        (name, description, 1 if is_sample else 0, models.now_iso()))
-    db.commit()
-    if cur.rowcount != 1:
-        raise ConflictError("A team called '%s' already exists." % name)
-    return get_team(db, cur.lastrowid)
+    if is_sample:
+        # INSERT OR IGNORE + rowcount: duplicate names (even two requests at
+        # the same instant) become a clean 409, not a UNIQUE-constraint crash.
+        cur = db.execute(
+            "INSERT OR IGNORE INTO teams (name, description, is_sample, "
+            "created_at) VALUES (?, ?, 1, ?)",
+            (name, description, models.now_iso()))
+        db.commit()
+        if cur.rowcount != 1:
+            raise ConflictError("A team called '%s' already exists." % name)
+        return get_team(db, cur.lastrowid)
+
+    user_id = models.validate_user_id(leader_user_id)
+    with _write(db):
+        if _membership(db, user_id):
+            raise ConflictError("You are already in a team. Leave it before "
+                                "creating a new one.")
+        cur = db.execute(
+            "INSERT OR IGNORE INTO teams (name, description, is_sample, "
+            "created_at, leader_user_id, join_code) "
+            "VALUES (?, ?, 0, ?, ?, ?)",
+            (name, description, models.now_iso(), user_id,
+             _unused_code(db)))
+        if cur.rowcount != 1:
+            raise ConflictError("A team called '%s' already exists." % name)
+        team_id = cur.lastrowid
+        models.ensure_user(db, user_id)
+        db.execute("INSERT INTO team_members (user_id, team_id, joined_at) "
+                   "VALUES (?, ?, ?)", (user_id, team_id, models.now_iso()))
+    return my_team(db, user_id)
 
 
 def get_team(db, team_id):
@@ -148,6 +193,235 @@ def _membership(db, user_id):
 
 def get_membership(db, user_id):
     return _membership(db, user_id)
+
+
+# ------------------------------------------------- leaders and codes ----
+
+JOIN_FAILS_LIMIT = "TEAM_JOIN_FAILS_PER_USER"
+BAD_CODE = ("That join code doesn't match any team. Check it with your team "
+            "leader.")
+NOT_LEADER = "Only the team leader can do that."
+NO_SUCH_MEMBER = "No member of your team has that username."
+
+
+@contextmanager
+def _write(db):
+    """One IMMEDIATE transaction: team changes are checked and applied
+    without another request changing the team in between."""
+    if db.in_transaction:
+        db.commit()
+    db.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+    except BaseException:
+        db.rollback()
+        raise
+    db.commit()
+
+
+def _unused_code(db):
+    while True:
+        code = new_join_code()
+        if not db.execute("SELECT 1 FROM teams WHERE join_code = ?",
+                          (code,)).fetchone():
+            return code
+
+
+def normalise_join_code(value):
+    if not isinstance(value, str):
+        return ""
+    code = "".join(ch for ch in value.upper() if ch not in " -")
+    if len(code) != JOIN_CODE_LENGTH or \
+            any(ch not in JOIN_CODE_ALPHABET for ch in code):
+        return ""
+    return code
+
+
+def _team_row(db, user_id):
+    return db.execute(
+        """SELECT t.*, m.joined_at FROM team_members m
+           JOIN teams t ON t.id = m.team_id WHERE m.user_id = ?""",
+        (user_id,)).fetchone()
+
+
+def my_team(db, user_id):
+    """The signed-in student's own team, or None. No member list: only
+    the team's name, size, the leader's username and your own role. The
+    join code is shown to the leader only."""
+    row = _team_row(db, user_id)
+    if row is None:
+        return None
+    leader = None
+    if row["leader_user_id"]:
+        found = db.execute("SELECT username FROM accounts WHERE user_id = ?",
+                           (row["leader_user_id"],)).fetchone()
+        leader = found["username"] if found else None
+    is_leader = row["leader_user_id"] == user_id
+    team = {
+        "team_id": row["id"], "team_name": row["name"],
+        "description": row["description"],
+        "team_is_sample": bool(row["is_sample"]),
+        "member_count": db.execute(
+            "SELECT COUNT(*) FROM team_members WHERE team_id = ?",
+            (row["id"],)).fetchone()[0],
+        "leader_username": leader,
+        "role": "leader" if is_leader else "member",
+        "joined_at": row["joined_at"],
+        "created_at": row["created_at"],
+    }
+    if is_leader:
+        team["join_code"] = row["join_code"]
+    return team
+
+
+def join_with_code(db, user_id, code):
+    """Join the team whose join code this is. Returns (team, created)."""
+    user_id = models.validate_user_id(user_id)
+    scope = "team-join:" + user_id
+    auth_service.check_limit(
+        db, scope, JOIN_FAILS_LIMIT,
+        "Too many wrong join codes. Please wait a few minutes and try again.")
+    normalised = normalise_join_code(code)
+    team_id, created = None, False
+    if normalised:
+        # Lookup, one-team check and insert in one IMMEDIATE transaction, so
+        # a leader's new code, removal or disband at the same instant either
+        # happens fully before this join or fully after it.
+        with _write(db):
+            row = db.execute("SELECT id FROM teams WHERE join_code = ? AND "
+                             "is_sample = 0", (normalised,)).fetchone()
+            if row is not None:
+                team_id = row["id"]
+                current = _membership(db, user_id)
+                if current and current["team_id"] != team_id:
+                    raise ConflictError(
+                        "You are already in a team. Each student can be in "
+                        "one team; leave yours first.")
+                models.ensure_user(db, user_id)
+                created = db.execute(
+                    "INSERT OR IGNORE INTO team_members (user_id, team_id, "
+                    "joined_at) VALUES (?, ?, ?)",
+                    (user_id, team_id, models.now_iso())).rowcount == 1
+    if team_id is None:
+        auth_service.record_attempt(db, scope)
+        if not isinstance(code, str) or not code.strip():
+            raise ValidationError("'join_code' is required.",
+                                  {"join_code": "required"})
+        raise NotFoundError(BAD_CODE)
+    return my_team(db, user_id), created
+
+
+def _leader_team(db, user_id):
+    row = _team_row(db, user_id)
+    if row is None:
+        raise NotFoundError("You are not in a team.")
+    if row["leader_user_id"] != user_id:
+        raise ForbiddenError(NOT_LEADER)
+    return row
+
+
+def _member_by_username(db, team_id, username):
+    if not isinstance(username, str) or not username.strip():
+        raise ValidationError("'username' is required.",
+                              {"username": "required"})
+    found = db.execute(
+        """SELECT a.user_id FROM accounts a
+           JOIN team_members m ON m.user_id = a.user_id
+           WHERE a.username = ? AND m.team_id = ?""",
+        (username.strip(), team_id)).fetchone()
+    if found is None:
+        raise NotFoundError(NO_SUCH_MEMBER)
+    return found["user_id"]
+
+
+def leave_team(db, user_id):
+    with _write(db):
+        row = _team_row(db, user_id)
+        if row is None:
+            raise NotFoundError("You are not in a team.")
+        if row["leader_user_id"] == user_id:
+            raise ConflictError("You lead this team. Hand over leadership "
+                                "to another member, or disband the team, "
+                                "before leaving.")
+        db.execute("DELETE FROM team_members WHERE user_id = ?", (user_id,))
+    return {"left": True, "team_name": row["name"]}
+
+
+def new_code(db, user_id):
+    with _write(db):
+        row = _leader_team(db, user_id)
+        db.execute("UPDATE teams SET join_code = ? WHERE id = ?",
+                   (_unused_code(db), row["id"]))
+    return my_team(db, user_id)
+
+
+def remove_member(db, user_id, username):
+    """Leader only. Takes the member out of the team (their own records are
+    not touched) and issues a new join code so they cannot simply rejoin."""
+    with _write(db):
+        row = _leader_team(db, user_id)
+        target = _member_by_username(db, row["id"], username)
+        if target == user_id:
+            raise ConflictError("You can't remove yourself. Hand over "
+                                "leadership or disband the team instead.")
+        db.execute("DELETE FROM team_members WHERE user_id = ? AND "
+                   "team_id = ?", (target, row["id"]))
+        db.execute("UPDATE teams SET join_code = ? WHERE id = ?",
+                   (_unused_code(db), row["id"]))
+    return my_team(db, user_id)
+
+
+def transfer_leadership(db, user_id, username):
+    with _write(db):
+        row = _leader_team(db, user_id)
+        target = _member_by_username(db, row["id"], username)
+        if target == user_id:
+            raise ConflictError("You already lead this team.")
+        db.execute("UPDATE teams SET leader_user_id = ? WHERE id = ?",
+                   (target, row["id"]))
+    return my_team(db, user_id)
+
+
+def disband_team(db, user_id, confirm_name):
+    """Leader only; the team's name must be typed to confirm. Members'
+    own records (footprints, challenges, badges) are kept."""
+    with _write(db):
+        row = _leader_team(db, user_id)
+        if not isinstance(confirm_name, str) or \
+                confirm_name.strip().lower() != row["name"].lower():
+            raise ValidationError(
+                "Type the team's name exactly to confirm.",
+                {"confirm_name": "must match the team name"})
+        db.execute("DELETE FROM team_members WHERE team_id = ?", (row["id"],))
+        db.execute("DELETE FROM teams WHERE id = ?", (row["id"],))
+    return {"disbanded": True, "team_name": row["name"]}
+
+
+# ------------------------------------------------------------- admin ----
+
+def admin_list_teams(db):
+    return [dict(r) for r in db.execute(
+        """SELECT t.id, t.name, t.join_code, t.is_sample,
+                  a.username AS leader_username,
+                  (SELECT COUNT(*) FROM team_members m
+                   WHERE m.team_id = t.id) AS member_count
+           FROM teams t LEFT JOIN accounts a ON a.user_id = t.leader_user_id
+           ORDER BY t.name""")]
+
+
+def admin_set_leader(db, team_id, username):
+    with _write(db):
+        team = db.execute("SELECT * FROM teams WHERE id = ?",
+                          (team_id,)).fetchone()
+        if team is None or team["is_sample"]:
+            raise NotFoundError("Team %s not found." % team_id)
+        target = _member_by_username(db, team["id"], username)
+        db.execute("UPDATE teams SET leader_user_id = ? WHERE id = ?",
+                   (target, team["id"]))
+        if not team["join_code"]:
+            db.execute("UPDATE teams SET join_code = ? WHERE id = ?",
+                       (_unused_code(db), team["id"]))
+    return team["name"]
 
 
 # ---------------------------------------------------------- statistics ----

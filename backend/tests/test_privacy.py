@@ -44,7 +44,9 @@ PERSONAL_WRITES = [
                                          "challenge_id": 1}),
     ("POST", "/api/challenges/complete", {"user_id": "{id}",
                                           "challenge_id": 1}),
-    ("POST", "/api/campus/join", {"user_id": "{id}", "team_id": 1}),
+    ("POST", "/api/campus/join", {"user_id": "{id}",
+                                  "join_code": "AAAAAAAA"}),
+    ("POST", "/api/campus/teams", {"user_id": "{id}", "name": "Hijack"}),
 ]
 # The same endpoints without any user_id (the normal way to call them now).
 OWN_ONLY = [
@@ -55,7 +57,8 @@ OWN_ONLY = [
     ("POST", "/api/history", {"quantities": DEFAULTS}),
     ("POST", "/api/challenges/join", {"challenge_id": 3}),
     ("POST", "/api/challenges/checkin", {"challenge_id": 3}),
-    ("POST", "/api/campus/join", {"team_id": 1}),
+    ("POST", "/api/campus/teams", {"name": "Team B"}),
+    ("GET", "/api/campus/my-team", None),
 ]
 
 
@@ -115,9 +118,7 @@ class CrossUserAccessTests(PrivacyTestCase):
         self.assertEqual(self.alice.post("/api/challenges/checkin", json={
             "challenge_id": 1}).status_code, 201)
         r = self.alice.post("/api/campus/teams", json={"name": "Team A"})
-        self.assertEqual(r.status_code, 201)
-        self.assertEqual(self.alice.post("/api/campus/join", json={
-            "team_id": r.get_json()["id"]}).status_code, 201)
+        self.assertEqual(r.status_code, 201)       # Alice leads Team A
 
     def test_another_student_can_read_nothing(self):
         for method, path, body in PERSONAL_READS:
@@ -268,8 +269,7 @@ class PublicEndpointTests(PrivacyTestCase):
 
     def test_campus_aggregates_never_list_students(self):
         alice, alice_id = self.register("alice")
-        team = alice.post("/api/campus/teams", json={"name": "Team A"})
-        alice.post("/api/campus/join", json={"team_id": team.get_json()["id"]})
+        alice.post("/api/campus/teams", json={"name": "Team A"})
         alice.post("/api/history", json={"quantities": DEFAULTS})
         visitor = self.app.test_client()
         for path in ("/api/campus/teams", "/api/campus/summary",

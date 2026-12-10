@@ -97,6 +97,27 @@ test("query strings are URL-encoded", async () => {
   await api.getSummary(true);
   assert.strictEqual(calls[2].url, "/api/campus/summary?include_sample=true");
 });
+test("team calls go to the signed-in student's own team endpoints", async () => {
+  const { api, calls } = load({ fetch: () => reply(200, {}) });
+  await api.createTeam("Green");
+  await api.joinTeam("K7MQ3XRB");
+  await api.myTeam();
+  await api.leaveTeam();
+  await api.newTeamCode();
+  await api.removeMember("riya");
+  await api.transferLeadership("dev");
+  await api.disbandTeam("Green");
+  assert.deepStrictEqual(calls.map((c) => [c.opts.method, c.url, c.opts.body ? JSON.parse(c.opts.body) : null]), [
+    ["POST", "/api/campus/teams", { name: "Green" }],
+    ["POST", "/api/campus/join", { join_code: "K7MQ3XRB" }],
+    ["GET", "/api/campus/my-team", null],
+    ["POST", "/api/campus/my-team/leave", {}],
+    ["POST", "/api/campus/my-team/new-code", {}],
+    ["POST", "/api/campus/my-team/remove", { username: "riya" }],
+    ["POST", "/api/campus/my-team/leader", { username: "dev" }],
+    ["POST", "/api/campus/my-team/disband", { confirm_name: "Green" }],
+  ]);
+});
 test("400 validation error carries message and details", async () => {
   const { api } = load({ fetch: () => reply(400, {
     error: "Invalid weekly quantities.", status: 400, details: { bottle: "must not be negative" } }) });

@@ -69,6 +69,8 @@ LIMITS = {
     # stolen session from guessing the password to take the account over).
     "AUTH_PASSWORD_FAILS_PER_USER": (5, 15 * 60),
     "AUTH_REGISTER_PER_IP": (10, 60 * 60),
+    # Wrong team join codes (stops guessing codes to get into a team).
+    "TEAM_JOIN_FAILS_PER_USER": (10, 15 * 60),
 }
 
 
@@ -190,6 +192,11 @@ def _record(db, scope):
 def _clear(db, scope):
     db.execute("DELETE FROM auth_attempts WHERE scope = ?", (scope,))
     db.commit()
+
+
+# Shared with other services (team join codes).
+check_limit = _check_limit
+record_attempt = _record
 
 
 TOO_MANY_SIGN_INS = ("Too many unsuccessful sign-in attempts. Please wait a "

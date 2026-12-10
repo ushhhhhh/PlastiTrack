@@ -530,6 +530,21 @@ html.pt-views #pt-team-status p{
 html.pt-views #pt-team-status b{color:var(--ph-accent-strong)}
 .pt-team-forms{display:grid;grid-template-columns:1fr 1fr;gap:18px}
 .pt-team-forms .pt-field{margin:0}
+.pt-team-forms[hidden],.pt-team-leader[hidden],#pt-team-member[hidden]{display:none}
+.pt-team-leader{margin-top:6px;padding:18px 20px;border:1px solid var(--ph-line);border-radius:14px;background:rgba(255,255,255,.02)}
+html.pt-views .pt-team-leader .pt-sub{margin-top:0}
+.pt-team-leader .pt-field{margin:12px 0 0}
+.pt-team-actions{gap:10px;flex-wrap:wrap;margin-top:14px}
+html.pt-views #pt-team-status .pt-code{
+  font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:1.1rem;letter-spacing:.12em;color:var(--ph-ink);
+  padding:2px 10px;border:1px dashed rgba(168,211,181,.45);border-radius:8px;background:rgba(141,187,156,.08)
+}
+html.pt-views button.pt-btn-quiet,html.pt-views button.pt-btn-danger{
+  color:var(--ph-ink);background-image:none;background-color:transparent;border-color:rgba(168,211,181,.35);box-shadow:none
+}
+html.pt-views button.pt-btn-quiet:hover{background-color:rgba(141,187,156,.08);box-shadow:none}
+html.pt-views button.pt-btn-danger{color:#f2b8b0;border-color:rgba(242,184,176,.4)}
+html.pt-views button.pt-btn-danger:hover{background-color:rgba(242,184,176,.08);box-shadow:none}
 html.pt-views #pt-leaderboard tbody td:first-child{width:56px}
 html.pt-views #pt-leaderboard tbody td:first-child,
 html.pt-views #pt-leaderboard thead th:first-child{text-align:center}

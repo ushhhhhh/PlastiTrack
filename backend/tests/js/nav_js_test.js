@@ -117,7 +117,8 @@ test("existing features live in the right views (all original ids kept)", () => 
     dashboard: ["pt-trend", "pt-history"],
     challenges: ["pt-challenge-list", "pt-badges"],
     passport: ["pt-passport"],
-    campus: ["pt-team-status", "pt-team-select", "pt-team-join", "pt-team-name", "pt-team-create",
+    campus: ["pt-team-status", "pt-join-code", "pt-team-join", "pt-team-name", "pt-team-create",
+             "pt-team-leader", "pt-team-member",
              "pt-show-sample", "pt-summary", "pt-leaderboard"],
     report: ["pt-report-btn", "pt-report-msg"],
   };
