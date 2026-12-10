@@ -62,6 +62,12 @@
         if (response.ok) { return data; }
         var message = (data && data.error) ||
           ("The server returned an error (HTTP " + response.status + ").");
+        if (response.status === 401 && path.indexOf("/api/auth/") !== 0 &&
+            typeof api.onUnauthorized === "function") {
+          // Personal data needs a signed-in student; the session has ended
+          // (expired, or signed out on another device).
+          try { api.onUnauthorized(); } catch (e) { /* never break the request */ }
+        }
         if (response.status === 503) {
           message = "The server is busy. Please try again in a moment.";
         } else if (response.status >= 500) {

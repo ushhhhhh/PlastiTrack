@@ -25,3 +25,29 @@ def bool_arg(name, default):
         return False
     raise ValidationError("Invalid '%s'." % name,
                           {name: "must be true or false"})
+
+
+def signed_in_user_id(requested=None, required=True):
+    """The PlastiTrack ID of the signed-in student - the ONLY user a
+    personal-data request may read or change.
+
+    * Not signed in -> 401 (also when a user_id is named: whether that
+      user exists is never revealed).
+    * A user_id in the request is still accepted for compatibility, but it
+      must be the signed-in student's own; anyone else's -> 403.
+    * required=False lets public endpoints (the challenge catalogue) work
+      for visitors: returns None when nobody is signed in and no user_id
+      was named.
+    """
+    from ..errors import AuthenticationError, ForbiddenError
+    from ..services import auth_service
+
+    account = auth_service.current_account()
+    named = requested not in (None, "")
+    if account is None:
+        if required or named:
+            raise AuthenticationError("Please sign in to continue.")
+        return None
+    if named and requested != account["user_id"]:
+        raise ForbiddenError("You can only access your own records.")
+    return account["user_id"]

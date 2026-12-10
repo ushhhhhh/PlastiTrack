@@ -10,7 +10,7 @@ const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
 const vm = require("vm");
-const { jarFetch, registerAccount } = require("./session_jar");
+const { jarFetch, registerAccount, apiFetch } = require("./session_jar");
 
 const ROOT = process.argv[2];
 const SERVER = process.argv[3];
@@ -369,10 +369,14 @@ test("accounts: change password from the signed-in bar", async () => {
 
 test("accounts: a claim code moves an earlier nickname into a new account", async () => {
   const nickname = freshId("legacy");
-  const save = await fetch(SERVER + "/api/history", { method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ user_id: nickname, quantities: DEFAULTS }) });
-  assert.strictEqual(save.status, 201);
   const { execFileSync } = require("child_process");
+  // Records saved under a nickname before accounts existed (no account can
+  // write as a nickname any more, so the service is called directly).
+  execFileSync(process.env.PT_PYTHON, ["-c",
+    "import sys; from backend.app import create_app; from backend.database import get_db; " +
+    "from backend.services import footprint_service as f; app = create_app(); ctx = app.app_context(); ctx.push(); " +
+    "f.save_calculation(get_db(), sys.argv[1], {'bottle': 7, 'bag': 5, 'straw': 3, 'cutlery': 2, 'box': 2, 'cup': 4, 'wrap': 6})",
+    nickname], { cwd: ROOT, env: Object.assign({}, process.env, { PLASTITRACK_DB: process.env.PT_DB }) });
   const out = execFileSync(process.env.PT_PYTHON, ["-m", "backend.manage", "claim-code", nickname],
     { cwd: ROOT, env: Object.assign({}, process.env, { PLASTITRACK_DB: process.env.PT_DB }) }).toString();
   const code = out.match(/([2-9A-Z]{5}-[2-9A-Z]{5})/)[1];
@@ -491,7 +495,7 @@ function checkInButtons(page) {
 
 /* Server's "today" for a user (the browser never decides the day). */
 async function serverToday(userId) {
-  const r = await fetch(SERVER + "/api/challenges?user_id=" + userId);
+  const r = await apiFetch(SERVER + "/api/challenges?user_id=" + userId);
   const joined = (await r.json()).challenges.find((c) => c.streak);
   return joined.streak.today;
 }
@@ -555,14 +559,14 @@ test("challenges: join -> daily check-in -> tracker, no badge after day 1", asyn
   assert.match(page.text("pt-badges"), /No badges yet/);
 
   // The API itself refuses a second check-in today (not just the UI).
-  const again = await fetch(SERVER + "/api/challenges/checkin", { method: "POST",
+  const again = await apiFetch(SERVER + "/api/challenges/checkin", { method: "POST",
     headers: { "Content-Type": "application/json" }, body: JSON.stringify({ user_id: id, challenge_id: 1 }) });
   assert.strictEqual(again.status, 409);
 });
 
 test("challenges: welcome back -> day 7 -> completed with badge", async () => {
   const acct = await account(); const id = acct.id;
-  await fetch(SERVER + "/api/challenges/join", { method: "POST", headers: { "Content-Type": "application/json" },
+  await apiFetch(SERVER + "/api/challenges/join", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ user_id: id, challenge_id: 3 }) });
   const today = await serverToday(id);
   seedCheckins(id, 3, [-6, -5, -4, -3, -2, -1].map((k) => addDays(today, k)));
@@ -588,7 +592,7 @@ test("challenges: welcome back -> day 7 -> completed with badge", async () => {
 
 test("challenges: a missed day resets the streak and offers a restart", async () => {
   const acct = await account(); const id = acct.id;
-  await fetch(SERVER + "/api/challenges/join", { method: "POST", headers: { "Content-Type": "application/json" },
+  await apiFetch(SERVER + "/api/challenges/join", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ user_id: id, challenge_id: 2 }) });
   const today = await serverToday(id);
   seedCheckins(id, 2, [-5, -4, -3].map((k) => addDays(today, k)));     // then 2 days missed
@@ -606,12 +610,12 @@ test("challenges: a missed day resets the streak and offers a restart", async ()
 
 test("challenges: server conflict message is shown, not swallowed", async () => {
   const acct = await account(); const id = acct.id;
-  await fetch(SERVER + "/api/challenges/join", { method: "POST", headers: { "Content-Type": "application/json" },
+  await apiFetch(SERVER + "/api/challenges/join", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ user_id: id, challenge_id: 2 }) });
   const page = makePage({ user: acct });
   await page.settle();
   // Check in from "another tab" first, then click the stale button here.
-  await fetch(SERVER + "/api/challenges/checkin", { method: "POST", headers: { "Content-Type": "application/json" },
+  await apiFetch(SERVER + "/api/challenges/checkin", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ user_id: id, challenge_id: 2 }) });
   checkInButtons(page)[0].click();
   await page.settle();
@@ -692,7 +696,7 @@ test("signing out and in as another student never shows the previous student's d
 /* -------------------------------------------- stage 7: campus --- */
 
 async function api(method, url, body) {
-  const r = await fetch(SERVER + url, { method, headers: { "Content-Type": "application/json" },
+  const r = await apiFetch(SERVER + url, { method, headers: { "Content-Type": "application/json" },
                                         body: body ? JSON.stringify(body) : undefined });
   return r.json();
 }

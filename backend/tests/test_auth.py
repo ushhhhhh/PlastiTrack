@@ -22,10 +22,16 @@ from unittest import mock
 from backend import database, manage, migrations
 from backend.app import create_app
 from backend.database import get_db
-from backend.services import auth_service
+from backend.services import auth_service, footprint_service
 
 PASSWORD = "green-bottle-42"
 COOKIE = "plastitrack_session"
+
+
+def save_legacy_record(app, user_id):
+    """One footprint for a nickname user created before accounts existed."""
+    with app.app_context():
+        footprint_service.save_calculation(get_db(), user_id, {"bottle": 7})
 
 
 class AuthTestCase(unittest.TestCase):
@@ -381,11 +387,9 @@ class CrossSiteTests(AuthTestCase):
 class LegacyClaimTests(AuthTestCase):
     def setUp(self):
         super().setUp()
-        # A nickname user from before accounts existed (Phase 1 still
-        # accepts user_id on the data endpoints).
-        r = self.client.post("/api/history", json={
-            "user_id": "riya_22", "quantities": {"bottle": 7}})
-        self.assertEqual(r.status_code, 201)
+        # A nickname user from before accounts existed. Nobody can write as
+        # a nickname through the API any more, so use the service directly.
+        save_legacy_record(self.app, "riya_22")
 
     def code_for(self, user_id, days=14):
         with self.app.app_context():
@@ -477,8 +481,7 @@ class ManageCommandTests(AuthTestCase):
         return code, out.getvalue(), err.getvalue()
 
     def test_legacy_list_and_claim_code(self):
-        self.client.post("/api/history", json={
-            "user_id": "riya_22", "quantities": {"bottle": 7}})
+        save_legacy_record(self.app, "riya_22")
         code, out, _ = self.run_manage("legacy-list")
         self.assertEqual(code, 0)
         self.assertIn("riya_22", out)

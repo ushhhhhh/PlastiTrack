@@ -33,6 +33,29 @@ function jarFetch(base, jar) {
 }
 
 let counter = 0;
+// PlastiTrack ID -> session cookie of every account registered by a test.
+const SESSIONS = new Map();
+
+/* Since Phase 2 personal data needs the owner's session. For a direct API
+   call (outside a fake page), return the Cookie header of the user the
+   call names (user_id in the query string or JSON body), if that user is
+   one of the test accounts. */
+function sessionHeaders(url, body) {
+  let named = null;
+  const query = String(url).split("?")[1];
+  if (query) named = new URLSearchParams(query).get("user_id");
+  if (!named && body) {
+    try { named = (typeof body === "string" ? JSON.parse(body) : body).user_id || null; } catch (e) { named = null; }
+  }
+  return named && SESSIONS.has(named) ? { Cookie: SESSIONS.get(named) } : {};
+}
+
+/* fetch() for direct API calls in tests: adds sessionHeaders(). */
+function apiFetch(url, opts) {
+  const options = Object.assign({}, opts || {});
+  options.headers = Object.assign({}, (opts && opts.headers) || {}, sessionHeaders(url, options.body));
+  return fetch(url, options);
+}
 
 /* Register a fresh student account through the real API.
    Returns {id (PlastiTrack ID), username, password, cookie}. */
@@ -49,7 +72,8 @@ async function registerAccount(server, prefix) {
   const jar = { cookie: "" };
   updateJar(jar, response);
   assert.ok(jar.cookie, "session cookie set on registration");
+  SESSIONS.set(body.user.plastitrack_id, jar.cookie);
   return { id: body.user.plastitrack_id, username, password, cookie: jar.cookie };
 }
 
-module.exports = { COOKIE, jarFetch, registerAccount };
+module.exports = { COOKIE, jarFetch, registerAccount, sessionHeaders, apiFetch };

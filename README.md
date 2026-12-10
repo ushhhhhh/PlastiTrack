@@ -142,7 +142,7 @@ The recommendations come from a **rule-based** engine over a fixed dataset. No m
 - **Measured:** footprint calculations the user saves. Only these can show a plastic reduction.
 - **Self-reported:** challenge completions. They earn badges but **never** add plastic savings to the footprint, passport or leaderboard.
 
-### Student accounts (Phase 1)
+### Student accounts and privacy
 
 - **Every student registers their own account** (username + password) and gets a unique, generated **PlastiTrack ID** such as `pt-7k3m9q`. The username is what you sign in with; the PlastiTrack ID is what your records are stored under.
 - **Usernames:** 3–30 letters, digits, `_`, `-` or `.`; not case-sensitive (`Riya` and `riya` are the same account); `sample_` is reserved.
@@ -152,7 +152,16 @@ The recommendations come from a **rule-based** engine over a fixed dataset. No m
 - **Cross-site protection:** state-changing `/api` requests sent from another website's page are refused (Origin check), in addition to SameSite cookies.
 - **Students who used PlastiTrack before accounts** (nicknames such as `riya_22`) keep their records. The coordinator runs `python -m backend.manage claim-code riya_22` and hands the printed one-time code to that student, who enters it under "I already used PlastiTrack…" when creating an account. Nobody can take over a nickname just by knowing it. Codes are stored hashed, work once and expire (14 days by default).
 - **Forgotten password:** the coordinator runs `python -m backend.manage reset-password <username>`; a temporary password is printed and the student is signed out everywhere.
-- **Phase 1 scope:** accounts and sign-in are complete, and the page uses the signed-in student's PlastiTrack ID. The data endpoints are tied to the signed-in student in **Phase 2**; until then they still accept a `user_id` (see *Limitations*).
+- **Your records are private.** Every personal-data endpoint (history, comparison, challenges you joined, check-ins, progress and badges, passport, joining a team) works only for the signed-in student and only on that student's own records:
+  - not signed in → **401**;
+  - naming another student's `user_id` → **403** "You can only access your own records." (the same answer whether that student exists or not, and nothing is changed);
+  - `user_id` may still be sent for compatibility, but it must be your own; the normal way is to leave it out.
+- **Still public:** health, the item dataset, the calculator (`/api/calculate`), the challenge catalogue (without anyone's status) and the campus teams, summary and leaderboard, which only contain team totals, never individual students.
+- **Earlier nicknames** without an account cannot be read or changed by anyone until their owner claims them with a code.
+- **Sample data** (`sample_` users) can never sign in; it is visible only inside the campus totals and leaderboard.
+- API answers are sent with `Cache-Control: no-store`, so a shared browser or a proxy never keeps a copy of someone's records.
+- If your session ends while the page is open (it expired, or you signed out on another device), the page switches to signed-out and says so. A printed report is removed from the page when the account changes.
+- Team creation and leadership come with the next step of the accounts upgrade (team leaders and joining codes).
 
 ### Daily challenge streaks
 
@@ -223,7 +232,7 @@ PlastiTrack/
 ### How the frontend talks to the backend
 - `script.js` is never modified. `integration.js` adds a second click listener to the existing **Calculate** button. That listener runs after the original one and only takes a snapshot of the inputs for saving.
 - `api.js` sends every request with an 8-second timeout. It turns server errors, network failures and timeouts into readable messages.
-- **User IDs** are trimmed and lowercased before every request. The `sample_` prefix is refused.
+- **Who is signed in** comes from the session cookie. The page still sends the signed-in student's own PlastiTrack ID with personal requests as a safety check: if another tab has since signed in as someone else, the server refuses (403) instead of saving to the wrong account. If the server answers 401 (the session ended), the page switches to signed-out and asks the student to sign in again.
 - **Before saving**, values are checked with the backend's rules: numbers from 0 to 10,000, and an empty box counts as 0. Negative or too-large values are named in a message and are not saved. The original calculator display is not affected.
 - **Safe text:** all new content is built with `textContent`, never `innerHTML`, so text that users type (such as team names) can never run as code.
 - The page must be opened at `http://127.0.0.1:5000/` to use the features that need the server. Opened from disk, the calculator works and the status line explains how to start the server.
@@ -316,7 +325,7 @@ All endpoints return JSON. Request bodies must be JSON with the header `Content-
 - Ids are **case-sensitive**: `Riya_22` and `riya_22` are different users.
 - The `sample_` prefix is reserved for sample data.
 - A user is created automatically the first time they save a footprint or join something.
-- Student accounts exist (see *Student accounts*), but in Phase 1 these data endpoints still take `user_id` from the request; Phase 2 ties them to the signed-in student.
+- Personal-data endpoints need a signed-in student and work only on that student's own records (see *Student accounts and privacy*). `user_id` is optional; if sent, it must be your own PlastiTrack ID.
 
 **Item ids.** The quantity keys are `bottle`, `bag`, `straw`, `cutlery`, `box`, `cup` and `wrap`.
 
@@ -331,14 +340,14 @@ All endpoints return JSON. Request bodies must be JSON with the header `Content-
 | GET | `/api/items` | The plastic dataset (weights, alternatives, tips) |
 | POST | `/api/calculate` | Calculate a footprint (not saved) |
 | POST | `/api/history` | Calculate **and save** a footprint |
-| GET | `/api/history?user_id=…&limit=50` | Saved footprints, newest first |
-| GET | `/api/history/comparison?user_id=…` | Latest vs. previous footprint and trend |
-| GET | `/api/challenges[?user_id=…]` | Challenge list (with the user's status if `user_id` is given) |
+| GET | `/api/history?limit=50` | Your saved footprints, newest first (sign-in) |
+| GET | `/api/history/comparison` | Your latest vs. previous footprint and trend (sign-in) |
+| GET | `/api/challenges` | Challenge list (public); with your status and streaks when signed in |
 | POST | `/api/challenges/join` | Join a challenge |
 | POST | `/api/challenges/checkin` | Today's daily check-in for a joined challenge (201; 409 if already checked in today, not joined or already completed) |
 | POST | `/api/challenges/complete` | Kept for compatibility: same as `/checkin` (records today's check-in; it no longer completes a challenge in one click) |
-| GET | `/api/challenges/progress?user_id=…` | Joined and completed challenges, plus badges |
-| GET | `/api/passport?user_id=…` | Plastic Impact Passport |
+| GET | `/api/challenges/progress` | Your joined and completed challenges, plus badges (sign-in) |
+| GET | `/api/passport` | Your Plastic Impact Passport (sign-in) |
 | GET | `/api/campus/teams` | List teams |
 | POST | `/api/campus/teams` | Register a team |
 | POST | `/api/campus/join` | Register a participant in a team |
@@ -382,29 +391,34 @@ $api = "http://127.0.0.1:5000/api"
 Invoke-RestMethod -Method Post -Uri "$api/calculate" -ContentType "application/json" `
   -Body '{"quantities":{"bottle":7,"bag":5,"straw":3,"cutlery":2,"box":2,"cup":4,"wrap":6}}'
 
-# Save two weeks and compare
-Invoke-RestMethod -Method Post -Uri "$api/history" -ContentType "application/json" `
-  -Body '{"user_id":"riya_22","quantities":{"bottle":7,"bag":5,"cup":4}}'
-Invoke-RestMethod -Method Post -Uri "$api/history" -ContentType "application/json" `
-  -Body '{"user_id":"riya_22","quantities":{"bottle":2,"bag":1,"cup":1}}'
-Invoke-RestMethod "$api/history?user_id=riya_22"
-Invoke-RestMethod "$api/history/comparison?user_id=riya_22"
+# Create an account once; -WebSession keeps the session cookie for the
+# following requests (use -Uri "$api/auth/login" next time).
+Invoke-RestMethod -Method Post -Uri "$api/auth/register" -ContentType "application/json" `
+  -Body '{"username":"riya_22","password":"a long private phrase"}' -SessionVariable s
+
+# Save two weeks and compare (your own records; no user_id needed)
+Invoke-RestMethod -Method Post -Uri "$api/history" -ContentType "application/json" -WebSession $s `
+  -Body '{"quantities":{"bottle":7,"bag":5,"cup":4}}'
+Invoke-RestMethod -Method Post -Uri "$api/history" -ContentType "application/json" -WebSession $s `
+  -Body '{"quantities":{"bottle":2,"bag":1,"cup":1}}'
+Invoke-RestMethod "$api/history" -WebSession $s
+Invoke-RestMethod "$api/history/comparison" -WebSession $s
 
 # Challenges (challenge_id may be the number or the slug)
-Invoke-RestMethod "$api/challenges?user_id=riya_22"
-Invoke-RestMethod -Method Post -Uri "$api/challenges/join" -ContentType "application/json" `
-  -Body '{"user_id":"riya_22","challenge_id":1}'
-Invoke-RestMethod -Method Post -Uri "$api/challenges/checkin" -ContentType "application/json" `
-  -Body '{"user_id":"riya_22","challenge_id":1}'
+Invoke-RestMethod "$api/challenges" -WebSession $s
+Invoke-RestMethod -Method Post -Uri "$api/challenges/join" -ContentType "application/json" -WebSession $s `
+  -Body '{"challenge_id":1}'
+Invoke-RestMethod -Method Post -Uri "$api/challenges/checkin" -ContentType "application/json" -WebSession $s `
+  -Body '{"challenge_id":1}'
 
 # Passport (ConvertTo-Json shows the nested sections)
-Invoke-RestMethod "$api/passport?user_id=riya_22" | ConvertTo-Json -Depth 6
+Invoke-RestMethod "$api/passport" -WebSession $s | ConvertTo-Json -Depth 6
 
 # Campus
 Invoke-RestMethod -Method Post -Uri "$api/campus/teams" -ContentType "application/json" `
   -Body '{"name":"Green Warriors","description":"FYBSc EVS group"}'
-Invoke-RestMethod -Method Post -Uri "$api/campus/join" -ContentType "application/json" `
-  -Body '{"user_id":"riya_22","team_id":1}'
+Invoke-RestMethod -Method Post -Uri "$api/campus/join" -ContentType "application/json" -WebSession $s `
+  -Body '{"team_id":1}'
 Invoke-RestMethod "$api/campus/summary" | ConvertTo-Json -Depth 6
 Invoke-RestMethod "$api/campus/leaderboard" | ConvertTo-Json -Depth 6
 ```
@@ -461,14 +475,15 @@ Badges are not stored. They are calculated from the tables above every time, so 
 
 (`.\.venv\Scripts\python.exe -m pytest backend/tests` also works if pytest is installed.)
 
-There are 129 Python tests in five files:
+There are 147 Python tests in six files:
 - `test_calculations.py` checks the formulas.
 - `test_api.py` uses the Flask test client. Its daily-streak tests use a simulated server clock to cover check-ins day by day, same-day duplicates, missed-day resets, badges only after 7 consecutive days, no duplicate badges, independent users, and no effect on measured data or the campus ranking.
 - `test_auth.py` covers student accounts: registration rules, hashed passwords, sign-in and sign-out, rate limits, session cookie flags, stolen/tampered/expired cookies, password changes, cross-site requests, legacy claim codes, the admin commands, database migrations (with backup and rollback) and the secret key.
+- `test_privacy.py` checks that records stay private: as one student it tries every personal-data endpoint against another student, and as a signed-out visitor. It confirms 401/403, that no data leaks and that the database is unchanged; it also covers unclaimed nicknames, sample data, ended sessions and that public endpoints stay public. (`accounts_helper.py` gives the older API tests a real signed-in session for each test user.)
 - `test_http.py` starts a real multi-threaded HTTP server on a free port, so it can test concurrent requests and server restarts.
 - `test_frontend_js.py` runs the Node.js frontend tests:
   - `js/api_js_test.js` has 14 checks of the API helper.
-  - `js/integration_js_test.js` has 26 end-to-end checks, including creating an account, signing out and in through the forms, changing a password and claiming an earlier nickname. It loads the real `script.js`, `api.js` and `integration.js` into one page and talks to a real Flask server. It proves the original calculator's output is identical with the integration loaded, that saving is explicit and happens once per calculation, that sample data is hidden by default, and that team names containing HTML are shown as plain text.
+  - `js/integration_js_test.js` has 27 end-to-end checks, including creating an account, signing out and in through the forms, changing a password and claiming an earlier nickname. It loads the real `script.js`, `api.js` and `integration.js` into one page and talks to a real Flask server. It proves the original calculator's output is identical with the integration loaded, that saving is explicit and happens once per calculation, that sample data is hidden by default, and that team names containing HTML are shown as plain text.
 
   - `js/report_js_test.js` has 11 checks of the Sustainability Report against a real Flask server:
     - every figure matches the API;
@@ -514,8 +529,8 @@ The tests use temporary database files and never touch `database\plastitrack.db`
 - **Missing database:** the database file, its folder and all tables are recreated on start-up if they are missing. `/api/health` returns 503 if tables disappear while the server is running.
 
 ## Limitations
-- **Phase 1 only: personal data is not yet private.** Accounts, passwords and sessions are in place, but the data endpoints (history, challenges, passport, campus join) still accept a `user_id` in the request. Until Phase 2 ties them to the signed-in student, anyone who can reach the server and knows a PlastiTrack ID can read or add to that student's records. Keep the server on `127.0.0.1` (the default) until Phase 2 is done.
-- Team creation and joining are not yet tied to accounts (Phase 3).
+- Teams do not have leaders or joining codes yet: any signed-in student can join any team from the list, and anyone can register a team name (next step of the accounts upgrade).
+- A team with only one or two members who have data shows figures on the public leaderboard that are close to those members' own results; a minimum team size for ranking comes with the team statistics step.
 - User ids are case-sensitive. The frontend integration should normalise them (for example, lowercase) before sending.
 - The backend rejects quantities above 10 000 per item per week. The original frontend does not limit this, so the integration step should validate the same way or show the backend's error message.
 - The API must be called from the same origin: open the page at `http://127.0.0.1:5000/`, not by double-clicking `index.html`. CORS is not enabled. When opened from disk, the calculator still works and the status bar shows how to start the server.
@@ -523,7 +538,7 @@ The tests use temporary database files and never touch `database\plastitrack.db`
 - On a shared computer, sign out when you finish: the session lasts 14 days otherwise.
 - There is no way yet to leave or switch teams, or to delete a saved week.
 - The Sustainability Report is created by your browser's print window ("Save as PDF"). The server does not create PDF files itself, so the exact look can differ slightly between browsers. It was tested in Chrome and Edge.
-- The report is created for the signed-in student; until Phase 2 the API behind it still accepts any `user_id`.
+- The report is created only for the signed-in student, from their own records.
 - All data is **self-entered**. Weekly quantities are not verified, so even "measured" footprints are estimates from what users report.
 - Item weights and the 3.0 CO₂e factor are approximate project assumptions.
 - One team per user; there is no endpoint yet for leaving or switching teams.

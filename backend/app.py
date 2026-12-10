@@ -135,6 +135,14 @@ def _register_origin_check(app):
             return None
         return _error(403, "Requests from other websites are not allowed.")
 
+    @app.after_request
+    def no_store_api(response):
+        # API answers can contain a student's personal records: never let a
+        # shared browser or a proxy keep a copy.
+        if request.path.startswith("/api/"):
+            response.headers.setdefault("Cache-Control", "no-store")
+        return response
+
 
 def _error(status, message, details=None):
     body = {"error": message, "status": status}

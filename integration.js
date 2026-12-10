@@ -223,7 +223,17 @@
 
   /* Signed in (user) or signed out (null): update the bar and reload every
      personal section, so one student's data is never left on screen. */
+  var reportHelp = null;   // the report button's original help text
+
   function setAccount(user) {
+    var changed = (state.account && state.account.plastitrack_id) !== (user && user.plastitrack_id);
+    if (changed) {
+      // A printed report belongs to the student who made it: never leave it
+      // in the page for the next person on a shared computer.
+      var report = $("pt-report");
+      if (report) { clear(report); }
+      if (reportHelp !== null) { setMsg($("pt-report-msg"), reportHelp); }
+    }
     state.account = user || null;
     state.userId = user ? user.plastitrack_id : "";
     show($("pt-account-in"), !!user);
@@ -945,6 +955,13 @@
     }
 
     forgetOldStoredId();
+    reportHelp = $("pt-report-msg") ? $("pt-report-msg").textContent : null;
+    // The server said "not signed in" for personal data: the session ended.
+    API.onUnauthorized = function () {
+      if (!state.account) { return; }
+      setAccount(null);
+      setMsg($("pt-account-msg"), "Your session has ended. Please sign in again.", "error");
+    };
     show($("pt-account-in"), false);
     updateSaveButton();
     checkServer();

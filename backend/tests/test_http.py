@@ -17,11 +17,14 @@ import tempfile
 import threading
 import unittest
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from werkzeug.serving import make_server
 
 from backend.app import create_app
+from backend.tests.accounts_helper import (PASSWORD, can_have_account,
+                                           make_account, username_for)
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__))))
@@ -39,6 +42,22 @@ class LiveServer:
         self.thread = threading.Thread(target=self.server.serve_forever,
                                        daemon=True)
         self.thread.start()
+        self.cookies = {}          # user id -> session cookie
+
+    def session_cookie(self, user_id):
+        """Sign in (over real HTTP) as user_id; cached per user. Since
+        Phase 2 personal data needs the owner's own session."""
+        if user_id not in self.cookies:
+            make_account(self.app, user_id)
+            req = urllib.request.Request(
+                self.base + "/api/auth/login", method="POST",
+                data=json.dumps({"username": username_for(user_id),
+                                 "password": PASSWORD}).encode())
+            req.add_header("Content-Type", "application/json")
+            with urllib.request.urlopen(req, timeout=20) as resp:
+                cookie = resp.headers["Set-Cookie"].split(";")[0]
+            self.cookies[user_id] = cookie
+        return self.cookies[user_id]
 
     def stop(self):
         self.server.shutdown()
@@ -46,13 +65,25 @@ class LiveServer:
         self.thread.join(5)
 
     def request(self, method, path, body=None, raw=None,
-                content_type="application/json"):
+                content_type="application/json", as_user=None):
+        """as_user: send the request signed in as that user. By default
+        the user named in the body/query string (user_id) is used, like
+        accounts_helper.PerUserClient; pass as_user="" for no session."""
         data = raw if raw is not None else (
             json.dumps(body).encode() if body is not None else None)
         req = urllib.request.Request(self.base + path, data=data,
                                      method=method)
         if data is not None:
             req.add_header("Content-Type", content_type)
+        if as_user is None:
+            named = body.get("user_id") if isinstance(body, dict) else None
+            if named is None:
+                query = urllib.parse.parse_qs(
+                    urllib.parse.urlsplit(path).query)
+                named = query.get("user_id", [None])[0]
+            as_user = named if can_have_account(named) else ""
+        if as_user:
+            req.add_header("Cookie", self.session_cookie(as_user))
         try:
             with urllib.request.urlopen(req, timeout=20) as resp:
                 return resp.status, dict(resp.headers), resp.read()
@@ -113,9 +144,13 @@ class DatabaseLifecycleTests(LiveServerTestCase):
         self.live.json("POST", "/api/campus/join",
                        {"user_id": "riya_22", "team_id": team["id"]})
         _, before = self.live.json("GET", "/api/passport?user_id=riya_22")
+        old_cookies = dict(self.live.cookies)
 
         self.live.stop()                       # "restart Flask"
         self.live = LiveServer(self.db_path)
+        # The session made before the restart still works afterwards
+        # (the signing key is kept next to the database).
+        self.live.cookies = dict(old_cookies)
 
         _, after = self.live.json("GET", "/api/passport?user_id=riya_22")
         self.assertEqual(before, after)
@@ -150,6 +185,24 @@ class DatabaseLifecycleTests(LiveServerTestCase):
                                        "challenge_id": 2})
         self.assertEqual(status, 409)
         self.assertIn("already checked in today", body["error"])
+
+
+class PrivacyOverHttpTests(LiveServerTestCase):
+    def test_personal_data_needs_the_owners_session(self):
+        self.live.json("POST", "/api/history",
+                       {"user_id": "riya_22", "quantities": DEFAULTS})
+        status, body = self.live.json("GET", "/api/history?user_id=riya_22",
+                                      as_user="")
+        self.assertEqual(status, 401)
+        self.assertNotIn("records", body)
+        status, _ = self.live.json("GET", "/api/history?user_id=riya_22",
+                                   as_user="dev_01")
+        self.assertEqual(status, 403)
+        status, body = self.live.json("GET", "/api/history?user_id=riya_22")
+        self.assertEqual((status, body["total_records"]), (200, 1))
+        status, headers, _ = self.live.request("GET", "/api/history",
+                                               as_user="riya_22")
+        self.assertEqual(headers.get("Cache-Control"), "no-store")
 
 
 class ConcurrencyRegressionTests(LiveServerTestCase):

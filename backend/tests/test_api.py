@@ -15,6 +15,7 @@ from unittest import mock
 from backend.app import create_app
 from backend.database import get_db
 from backend.services import challenge_service, footprint_service
+from backend.tests.accounts_helper import PerUserClient, signed_in_client
 
 DEFAULTS = {"bottle": 7, "bag": 5, "straw": 3, "cutlery": 2, "box": 2,
             "cup": 4, "wrap": 6}                       # 211.5 g/week
@@ -39,7 +40,9 @@ class ApiTestCase(unittest.TestCase):
         # time zone.
         self.app = create_app({"TESTING": True, "DATABASE": self.db_path,
                                "CHECKIN_UTC_OFFSET_MINUTES": 0})
-        self.client = self.app.test_client()
+        # Each request is signed in as the user it names (Phase 2: personal
+        # data needs that user's own session). See accounts_helper.py.
+        self.client = PerUserClient(self.app)
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
@@ -239,11 +242,12 @@ class HistoryTests(ApiTestCase):
             "/api/history?user_id=riya_22&limit=0").status_code, 400)
 
     def test_invalid_user_and_quantities(self):
-        self.save("", DEFAULTS, status=400)
-        self.save("a b c", DEFAULTS, status=400)
+        # Nobody can be signed in as an invalid id: 401 before anything.
+        self.save("", DEFAULTS, status=401)
+        self.save("a b c", DEFAULTS, status=401)
         self.save("riya_22", {"cup": -1}, status=400)
         self.save("riya_22", "lots", status=400)
-        self.assertEqual(self.client.get("/api/history").status_code, 400)
+        self.assertEqual(self.client.get("/api/history").status_code, 401)
         # Nothing invalid was stored.
         conn = sqlite3.connect(self.db_path)
         self.assertEqual(conn.execute(
@@ -347,10 +351,11 @@ class ChallengeTests(ApiTestCase):
             "user_id": "riya_22", "challenge_id": 99}).status_code, 404)
         self.assertEqual(self.client.post("/api/challenges/join", json={
             "user_id": "riya_22"}).status_code, 400)
+        # No user named and no session -> 401 (not signed in).
         self.assertEqual(self.client.post("/api/challenges/join", json={
-            "challenge_id": 1}).status_code, 400)
+            "challenge_id": 1}).status_code, 401)
         self.assertEqual(self.client.post("/api/challenges/checkin", json={
-            "challenge_id": 1}).status_code, 400)
+            "challenge_id": 1}).status_code, 401)
     def test_badges_and_progress(self):
         for cid in range(1, 6):
             self.join_and_complete("riya_22", cid)
@@ -576,7 +581,7 @@ class DailyStreakTests(ApiTestCase):
 
     def test_sample_ids_cannot_check_in(self):
         self.assertEqual(self.client.post("/api/challenges/checkin", json={
-            "user_id": "sample_x", "challenge_id": 1}).status_code, 400)
+            "user_id": "sample_x", "challenge_id": 1}).status_code, 401)
 
     def test_checkins_never_change_measured_data_or_campus(self):
         team = self.make_team("Streakers")
@@ -632,10 +637,13 @@ class CalendarDayPolicyTests(unittest.TestCase):
 
 
 class PassportTests(ApiTestCase):
-    def test_unknown_user_404(self):
-        self.assertEqual(self.client.get(
-            "/api/passport?user_id=ghost").status_code, 404)
-        self.assertEqual(self.client.get("/api/passport").status_code, 400)
+    def test_passport_needs_sign_in_and_starts_empty(self):
+        self.assertEqual(self.client.get("/api/passport").status_code, 401)
+        # A signed-in student with no records yet gets an empty passport.
+        p = self.client.get("/api/passport?user_id=ghost_1").get_json()
+        self.assertEqual(p["measured_footprint"]["total_records"], 0)
+        self.assertEqual(p["self_reported_actions"]["completed_challenges"],
+                         0)
 
     def test_passport_values(self):
         t0 = datetime(2026, 9, 1, tzinfo=timezone.utc)
@@ -777,15 +785,17 @@ class SampleSeparationRegressionTests(ApiTestCase):
     mix sample records into real accounts."""
 
     def test_api_cannot_use_reserved_sample_user_ids(self):
+        # Sample ids can never sign in, so nothing can be written as them.
         for user in ("sample_aarav", "SAMPLE_x1"):
-            self.save(user, DEFAULTS, status=400)
+            self.save(user, DEFAULTS, status=401)
             self.assertEqual(self.client.post("/api/challenges/join", json={
-                "user_id": user, "challenge_id": 1}).status_code, 400)
+                "user_id": user, "challenge_id": 1}).status_code, 401)
         tid = self.make_team("Real Team")
-        self.join_team("sample_aarav", tid, status=400)
-        # Reading sample users is still allowed (to inspect demo data).
+        self.join_team("sample_aarav", tid, status=401)
+        # Individual sample records are private too (Phase 2); sample data
+        # is only visible in the campus summary and leaderboard.
         self.assertEqual(self.client.get(
-            "/api/history?user_id=sample_aarav").status_code, 200)
+            "/api/history?user_id=sample_aarav").status_code, 401)
 
     def test_api_cannot_create_sample_named_team(self):
         for name in ("[SAMPLE] Fake", "[sample] fake"):
@@ -812,7 +822,8 @@ class SampleSeparationRegressionTests(ApiTestCase):
         with self.app.app_context():
             footprint_service.save_calculation(get_db(), "sample_x", DEFAULTS,
                                                sample=True)
-        body = self.client.get("/api/history?user_id=sample_x").get_json()
+            # Sample users cannot sign in, so check the service directly.
+            body = footprint_service.get_history(get_db(), "sample_x")
         self.assertIs(body["is_sample"], True)
 
     def test_seed_refuses_to_touch_legacy_real_user_with_sample_id(self):
@@ -878,12 +889,14 @@ class TransactionAndIsolationTests(ApiTestCase):
             raise RuntimeError("simulated crash after insert")
 
         app = create_app({"TESTING": False, "DATABASE": self.db_path})
+        client = signed_in_client(app, "riya_22")    # account row exists
         with mock.patch.object(models, "insert_footprint", insert_then_fail):
-            r = app.test_client().post("/api/history", json={
-                "user_id": "riya_22", "quantities": DEFAULTS})
+            r = client.post("/api/history", json={"quantities": DEFAULTS})
         self.assertEqual(r.status_code, 500)
         conn = sqlite3.connect(self.db_path)
-        for table in ("users", "footprints", "footprint_items"):
+        self.assertEqual(conn.execute("SELECT COUNT(*) FROM users")
+                         .fetchone()[0], 1)           # only the account
+        for table in ("footprints", "footprint_items"):
             self.assertEqual(conn.execute(
                 "SELECT COUNT(*) FROM %s" % table).fetchone()[0], 0, table)
         conn.close()

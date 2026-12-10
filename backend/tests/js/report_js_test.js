@@ -8,7 +8,7 @@
 const assert = require("assert");
 const { execFileSync } = require("child_process");
 const { makePage } = require("./fake_dom");
-const { registerAccount } = require("./session_jar");
+const { registerAccount, apiFetch } = require("./session_jar");
 
 const ROOT = process.argv[2];
 const SERVER = process.argv[3];
@@ -22,7 +22,7 @@ const account = (prefix) => registerAccount(SERVER, prefix);
 const page = (opts) => makePage(Object.assign({ root: ROOT, server: SERVER, scripts: ALL }, opts || {}));
 
 async function api(method, url, body) {
-  const r = await fetch(SERVER + url, { method, headers: { "Content-Type": "application/json" },
+  const r = await apiFetch(SERVER + url, { method, headers: { "Content-Type": "application/json" },
                                         body: body ? JSON.stringify(body) : undefined });
   return r.json();
 }

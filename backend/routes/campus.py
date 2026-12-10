@@ -4,7 +4,7 @@ from flask import Blueprint, jsonify
 
 from ..database import get_db
 from ..services import campus_service
-from . import bool_arg, json_body
+from . import bool_arg, json_body, signed_in_user_id
 
 bp = Blueprint("campus", __name__, url_prefix="/api/campus")
 
@@ -26,11 +26,12 @@ def create_team():
 
 @bp.post("/join")
 def join():
-    """Body: {"user_id": "riya_22", "team_id": 1,
-              "display_name": "Riya" (optional)}"""
+    """Body: {"team_id": 1, "display_name": "Riya" (optional)}
+    Joins the signed-in student only (nobody can enrol someone else)."""
     body = json_body()
+    user_id = signed_in_user_id(body.get("user_id"))
     membership, created = campus_service.join_team(
-        get_db(), body.get("user_id"), body.get("team_id"),
+        get_db(), user_id, body.get("team_id"),
         display_name=body.get("display_name"))
     return jsonify(membership), 201 if created else 200
 
