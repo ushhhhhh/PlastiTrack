@@ -31,6 +31,17 @@ async function saveViaUi(p, values) {
   p.$("go").click(); await p.settle();
   p.$("pt-save").click(); await p.settle();
 }
+/* Phase 4: a team is ranked only once 3 members have two saved weeks.
+   Adds two classmates (joined with the code) who have saved two weeks. */
+async function addSavingTeammates(team) {
+  for (let i = 0; i < 2; i++) {
+    const mate = await account();
+    await api("POST", "/api/campus/join", { user_id: mate.id, join_code: team.join_code });
+    await api("POST", "/api/history", { user_id: mate.id, quantities: DEFAULTS });
+    await api("POST", "/api/history", { user_id: mate.id, quantities: LOWER });
+  }
+}
+
 async function generate(p) { p.$("pt-report-btn").click(); await p.settle(); }
 const report = (p) => p.text("pt-report");
 const nodes = (p, pred) => p.findAll(p.$("pt-report"), pred);
@@ -158,6 +169,7 @@ test("full history: comparison, chart, passport split, campus rank match the API
   const acct = await account(); const id = acct.id;
   const teamName = "Report Team " + freshId("t");
   const team = await api("POST", "/api/campus/teams", { user_id: id, name: teamName });
+  await addSavingTeammates(team);
   const p = page({ user: acct });
   await p.settle();
   await saveViaUi(p, DEFAULTS);
@@ -202,9 +214,23 @@ test("full history: comparison, chart, passport split, campus rank match the API
   assert.ok(text.includes("rank " + entry.rank + " of " + board.leaderboard.length + " ranked team"));
 });
 
+test("a team below 3 members with saved weeks is reported as not ranked, with the reason", async () => {
+  const acct = await account(); const id = acct.id;
+  await api("POST", "/api/campus/teams", { user_id: id, name: "Small " + freshId("t") });
+  const p = page({ user: acct });
+  await p.settle();
+  await saveViaUi(p, DEFAULTS);
+  await saveViaUi(p, LOWER);
+  await generate(p);
+  const text = report(p);
+  assert.match(text, /Leaderboard position: not ranked yet\. Needs at least 3 members with two comparable saved weeks \(1 so far\)\./);
+  assert.doesNotMatch(text, /rank \d+ of/);
+});
+
 test("sample data never appears, even with 'Show sample data' ticked", async () => {
   const acct = await account(); const id = acct.id;
   const team = await api("POST", "/api/campus/teams", { user_id: id, name: "Real " + freshId("t") });
+  await addSavingTeammates(team);
   execFileSync(process.env.PT_PYTHON, ["-m", "backend.seed_sample_data"],
                { cwd: ROOT, env: Object.assign({}, process.env, { PLASTITRACK_DB: process.env.PT_DB }) });
   try {

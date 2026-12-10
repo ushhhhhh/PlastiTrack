@@ -457,7 +457,8 @@
             fmt(Math.abs(pct), 1) + "% " + (pct >= 0 ? "less" : "more") + " (members with two or more saves: " +
             entry.members_with_comparable_data + " of " + entry.member_count + ")."));
         } else if (unranked) {
-          append(s, el("p", null, "Leaderboard position: not ranked yet. A team is ranked once a member has saved at least two weeks."));
+          var why = board.unranked.filter(function (e) { return e.team_id === team.team_id; })[0];
+          append(s, el("p", null, "Leaderboard position: not ranked yet. " + why.unranked_reason));
         } else {
           append(s, el("p", null, "Leaderboard position: your team is not on the leaderboard."));
         }

@@ -9,7 +9,9 @@ Rules checked here:
 * the leader never sees a member list or any member's records, and nothing
   a leader does changes anyone's footprints, challenges or badges;
 * the leader cannot leave while leading;
-* existing teams get a code and a leader when the database is migrated.
+* existing teams get a code and a leader when the database is migrated;
+* Phase 4: team statistics are the same for leader and members, and
+  figures from fewer than 3 members are withheld.
 """
 
 import contextlib
@@ -156,6 +158,7 @@ class CreateAndJoinTests(TeamTestCase):
                 ("POST", "/api/campus/teams", {"name": "Visitors"}),
                 ("POST", "/api/campus/join", {"join_code": self.code}),
                 ("GET", "/api/campus/my-team", None),
+                ("GET", "/api/campus/my-team/stats", None),
                 ("POST", "/api/campus/my-team/leave", {}),
                 ("POST", "/api/campus/my-team/new-code", {}),
                 ("POST", "/api/campus/my-team/remove", {"username": "x"}),
@@ -325,6 +328,122 @@ class LeaderActionTests(TeamTestCase):
             "/api/history?user_id=" + self.lead.pt_id).status_code, 403)
         self.assertEqual(self.lead.get(
             "/api/history?user_id=" + self.member.pt_id).status_code, 403)
+
+
+class TeamStatsTests(TeamTestCase):
+    """Phase 4: your team's statistics. Members and the leader see the
+    same aggregate figures; anything from fewer than 3 members is
+    withheld; nobody sees a member list or another member's figures."""
+
+    def setUp(self):
+        super().setUp()
+        self.lead = self.register("leader1")
+        self.code = self.create(self.lead)["join_code"]
+        self.members = [self.register(n) for n in ("member1", "member2")]
+        for m in self.members:
+            self.join(m, self.code)
+
+    def save(self, client, *weeks):
+        for q in weeks:
+            r = client.post("/api/history", json={"quantities": q})
+            self.assertEqual(r.status_code, 201, r.get_json())
+
+    def stats(self, client, status=200):
+        r = client.get("/api/campus/my-team/stats")
+        self.assertEqual(r.status_code, status, r.get_json())
+        return r.get_json()
+
+    def test_small_group_figures_are_withheld_and_team_unranked(self):
+        self.save(self.lead, DEFAULTS, LOWER)
+        self.save(self.members[0], DEFAULTS, DEFAULTS)
+        data = self.stats(self.lead)
+        team = data["team"]
+        self.assertEqual((team["member_count"], team["members_with_records"],
+                          team["members_with_comparable_data"]), (3, 2, 2))
+        # 2 contributors: the leader could otherwise work out member1's
+        # footprint from the average and their own.
+        self.assertIsNone(team["average_latest_weekly_grams"])
+        self.assertIsNone(team["average_reduction_percent"])
+        self.assertIn("average_latest_weekly_grams", team["withheld"])
+        self.assertEqual(data["ranking"]["ranked"], False)
+        self.assertIn("(2 so far)", data["ranking"]["reason"])
+        self.assertEqual(data["you"], {"saved_weeks": 2,
+                                       "counted_in_averages": True,
+                                       "counted_in_ranking": True})
+        self.assertEqual(data["min_group_size"], 3)
+
+    def test_three_members_rank_the_team(self):
+        self.save(self.lead, DEFAULTS, LOWER)
+        self.save(self.members[0], DEFAULTS, DEFAULTS)
+        self.save(self.members[1], DEFAULTS, LOWER)
+        data = self.stats(self.members[1])
+        self.assertEqual(data["ranking"], {"ranked": True, "rank": 1,
+                                           "ranked_teams": 1,
+                                           "reason": None})
+        self.assertEqual(data["team"]["withheld"], [])
+        weekly = lambda q: self.app.test_client().post(  # noqa: E731
+            "/api/calculate", json={"quantities": q}).get_json()[
+            "weekly_grams"]
+        first, lower = weekly(DEFAULTS), weekly(LOWER)
+        # Two members reduced by the same %, one by 0 %.
+        self.assertAlmostEqual(data["team"]["average_reduction_percent"],
+                               round((first - lower) / first * 100 * 2 / 3,
+                                     2))
+
+    def test_leader_and_members_see_exactly_the_same_team_figures(self):
+        self.save(self.lead, DEFAULTS, LOWER)
+        self.save(self.members[0], DEFAULTS, LOWER)
+        self.save(self.members[1], DEFAULTS)
+        views = [self.stats(c) for c in [self.lead] + self.members]
+        self.assertEqual(views[0]["team"], views[1]["team"])
+        self.assertEqual(views[0]["team"], views[2]["team"])
+        self.assertEqual(views[0]["ranking"], views[2]["ranking"])
+        # Only "you" differs - and it is about the viewer only.
+        self.assertEqual(views[2]["you"]["counted_in_ranking"], False)
+        self.assertEqual(views[2]["you"]["saved_weeks"], 1)
+
+    def test_stats_never_identify_members(self):
+        self.save(self.members[0], DEFAULTS, LOWER)
+        for client in [self.lead] + self.members:
+            text = client.get("/api/campus/my-team/stats").get_data(
+                as_text=True)
+            for m in self.members:
+                with self.subTest(member=m.pt_id):
+                    self.assertNotIn(m.pt_id, text)
+                    self.assertNotIn("member1", text)
+                    self.assertNotIn("member2", text)
+                    self.assertNotIn("user_id", text)
+
+    def test_matches_the_public_leaderboard(self):
+        for c in [self.lead] + self.members:
+            self.save(c, DEFAULTS, LOWER)
+        mine = self.stats(self.lead)["team"]
+        public = self.app.test_client().get(
+            "/api/campus/leaderboard").get_json()["leaderboard"][0]
+        public = {k: v for k, v in public.items() if k != "rank"}
+        self.assertEqual(mine, public)
+
+    def test_team_disbanded_while_stats_are_read(self):
+        """The leader disbands between the two reads of a stats request:
+        the answer is a clean 404, not a server error."""
+        from unittest import mock
+        from backend.services import campus_service
+        real_board = campus_service.leaderboard
+
+        def disband_first(db, include_sample=True):
+            db.execute("DELETE FROM team_members")
+            db.execute("DELETE FROM teams")
+            return real_board(db, include_sample)
+        with mock.patch.object(campus_service, "leaderboard", disband_first):
+            r = self.members[0].get("/api/campus/my-team/stats")
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(r.get_json()["error"], "You are not in a team.")
+
+    def test_not_in_a_team(self):
+        loner = self.register("loner1")
+        r = loner.get("/api/campus/my-team/stats")
+        self.assertEqual(r.status_code, 404)
+        self.assertEqual(r.get_json()["error"], "You are not in a team.")
 
 
 class MigrationAndAdminTests(TeamTestCase):

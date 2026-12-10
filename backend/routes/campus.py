@@ -52,6 +52,14 @@ def my_team():
     return jsonify({"team": campus_service.my_team(get_db(), user_id)})
 
 
+@bp.get("/my-team/stats")
+def my_team_stats():
+    """Your team's aggregate figures and rank (same for leader and
+    members); figures from fewer than 3 members are withheld."""
+    return jsonify(campus_service.my_team_stats(get_db(),
+                                                signed_in_user_id()))
+
+
 @bp.post("/my-team/leave")
 def leave():
     return jsonify(campus_service.leave_team(get_db(), signed_in_user_id()))

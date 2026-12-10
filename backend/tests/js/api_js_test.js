@@ -102,6 +102,7 @@ test("team calls go to the signed-in student's own team endpoints", async () => 
   await api.createTeam("Green");
   await api.joinTeam("K7MQ3XRB");
   await api.myTeam();
+  await api.myTeamStats();
   await api.leaveTeam();
   await api.newTeamCode();
   await api.removeMember("riya");
@@ -111,6 +112,7 @@ test("team calls go to the signed-in student's own team endpoints", async () => 
     ["POST", "/api/campus/teams", { name: "Green" }],
     ["POST", "/api/campus/join", { join_code: "K7MQ3XRB" }],
     ["GET", "/api/campus/my-team", null],
+    ["GET", "/api/campus/my-team/stats", null],
     ["POST", "/api/campus/my-team/leave", {}],
     ["POST", "/api/campus/my-team/new-code", {}],
     ["POST", "/api/campus/my-team/remove", { username: "riya" }],

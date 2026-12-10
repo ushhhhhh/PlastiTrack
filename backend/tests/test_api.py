@@ -591,9 +591,13 @@ class DailyStreakTests(ApiTestCase):
             "user_id": "sample_x", "challenge_id": 1}).status_code, 401)
 
     def test_checkins_never_change_measured_data_or_campus(self):
-        self.make_team("Streakers", "riya_22")
-        self.save_at("riya_22", DEFAULTS, DAY0 - timedelta(days=14))
-        self.save_at("riya_22", LOWER, DAY0 - timedelta(days=7))
+        tid = self.make_team("Streakers", "riya_22")
+        # Three members with two saved weeks each, so the team is ranked.
+        for user in ("riya_22", "dev_01", "sam_9"):
+            if user != "riya_22":
+                self.join_team(user, tid)
+            self.save_at(user, DEFAULTS, DAY0 - timedelta(days=14))
+            self.save_at(user, LOWER, DAY0 - timedelta(days=7))
         passport = self.client.get("/api/passport?user_id=riya_22")
         before_fp = passport.get_json()["measured_footprint"]
         before_board = self.client.get(
@@ -723,47 +727,109 @@ class CampusTests(ApiTestCase):
         self.assertNotIn("join_code", str(teams))
         self.assertNotIn("leader", str(teams))
 
+    def team_of(self, name, saves):
+        """saves: {user: [quantities per saved week]}; first user leads."""
+        users = list(saves)
+        tid = self.make_team(name, users[0])
+        for user in users[1:]:
+            self.join_team(user, tid)
+        for user, weeks in saves.items():
+            for quantities in weeks:
+                self.save(user, quantities)
+        return tid
+
     def test_leaderboard_and_summary(self):
-        a = self.make_team("Alpha", "riya_22")
-        self.make_team("Beta", "sam_9")
-        self.make_team("Gamma", "lee_7")
-        # Alpha: riya 211.5 -> 40 (-81.09 %), dev 211.5 -> 211.5 (0 %)
-        self.join_team("dev_01", a)
-        self.save("riya_22", DEFAULTS)
-        self.save("riya_22", LOWER)
-        self.save("dev_01", DEFAULTS)
-        self.save("dev_01", DEFAULTS)
-        # Beta: sam 211.5 -> 105.75 (-50 %)
-        self.save("sam_9", DEFAULTS)
-        self.save("sam_9", {"bottle": 3.5, "bag": 2.5, "straw": 1.5,
-                            "cutlery": 1, "box": 1, "cup": 2, "wrap": 3})
-        # Gamma: one record only -> unranked
-        self.save("lee_7", DEFAULTS)
+        half = {"bottle": 3.5, "bag": 2.5, "straw": 1.5, "cutlery": 1,
+                "box": 1, "cup": 2, "wrap": 3}          # 105.75 g = -50 %
+        # Alpha: 211.5 -> 40 (-81.09 %), -> 211.5 (0 %), -> 105.75 (-50 %)
+        self.team_of("Alpha", {"riya_22": [DEFAULTS, LOWER],
+                               "dev_01": [DEFAULTS, DEFAULTS],
+                               "kim_3": [DEFAULTS, half]})
+        # Beta: three members at -50 % each
+        self.team_of("Beta", {"sam_9": [DEFAULTS, half],
+                              "ana_4": [DEFAULTS, half],
+                              "joe_5": [DEFAULTS, half]})
+        # Gamma: 3 members with records but only 2 with two saved weeks
+        self.team_of("Gamma", {"lee_7": [DEFAULTS, LOWER],
+                               "mo_8": [DEFAULTS, half],
+                               "nia_6": [DEFAULTS]})
+        # Delta: a team of one - nothing about it may be published
+        self.team_of("Delta", {"pat_2": [DEFAULTS, LOWER]})
         # Completed challenges must not affect the ranking.
         for cid in range(1, 6):
             self.join_and_complete("lee_7", cid)
 
         board = self.client.get("/api/campus/leaderboard").get_json()
+        self.assertEqual(board["min_group_size"], 3)
         ranked = [(e["team_name"], e["rank"], e["average_reduction_percent"])
                   for e in board["leaderboard"]]
-        # Beta 50 % beats Alpha's average of (81.09 + 0) / 2 = 40.54 %.
-        self.assertEqual(ranked, [("Beta", 1, 50.0), ("Alpha", 2, 40.54)])
-        self.assertEqual([t["team_name"] for t in board["unranked"]],
-                         ["Gamma"])
+        # Beta 50 % beats Alpha's (81.09 + 0 + 50) / 3 = 43.7 %.
+        self.assertEqual(ranked, [("Beta", 1, 50.0), ("Alpha", 2, 43.7)])
+        unranked = {t["team_name"]: t for t in board["unranked"]}
+        self.assertEqual(sorted(unranked), ["Delta", "Gamma"])
+        self.assertIn("(2 so far)", unranked["Gamma"]["unranked_reason"])
+        self.assertIn("(1 so far)", unranked["Delta"]["unranked_reason"])
         self.assertFalse(board["contains_sample_data"])
 
         summary = self.client.get("/api/campus/summary").get_json()
+        teams = {t["team_name"]: t for t in summary["teams"]}
+        # Gamma: averages from 3 members with records are shown; the
+        # reduction figures (only 2 contributors) are withheld.
+        gamma = teams["Gamma"]
+        self.assertEqual(gamma["average_latest_weekly_grams"],
+                         round((40 + 105.75 + 211.5) / 3, 2))
+        self.assertEqual(gamma["total_footprint_records"], 5)
+        self.assertEqual(gamma["self_reported_challenges_completed"], 5)
+        self.assertIsNone(gamma["average_reduction_percent"])
+        self.assertIsNone(gamma["total_measured_weekly_reduction_grams"])
+        self.assertEqual(gamma["withheld"],
+                         ["total_measured_weekly_reduction_grams",
+                          "average_reduction_percent"])
+        # Delta: only counts; every figure from pat's data is withheld.
+        delta = teams["Delta"]
+        self.assertEqual((delta["member_count"],
+                          delta["members_with_records"],
+                          delta["members_with_comparable_data"]), (1, 1, 1))
+        self.assertEqual(len(delta["withheld"]), 6)
+        self.assertEqual(teams["Alpha"]["withheld"], [])
+
         totals = summary["totals"]
-        self.assertEqual(totals["teams"], 3)
-        self.assertEqual(totals["participants"], 4)
-        self.assertEqual(totals["participants_with_comparable_data"], 3)
-        self.assertEqual(totals["footprint_records"], 7)
+        self.assertEqual(totals["teams"], 4)
+        self.assertEqual(totals["participants"], 10)
+        self.assertEqual(totals["participants_with_comparable_data"], 9)
+        self.assertEqual(totals["teams_with_figures_shown"], 3)
+        # Totals add up shown team figures only - Delta's 2 records and
+        # 171.5 g, and Gamma's withheld reduction, are not hidden inside
+        # them, so they cannot be recovered by subtraction.
+        self.assertEqual(totals["footprint_records"], 6 + 6 + 5)
         self.assertEqual(totals["self_reported_challenges_completed"], 5)
         self.assertAlmostEqual(
-            totals["total_measured_weekly_reduction_grams"], 171.5 + 105.75)
-        alpha = next(t for t in summary["teams"] if t["team_name"] == "Alpha")
-        self.assertEqual(alpha["average_latest_weekly_grams"],
-                         round((40 + 211.5) / 2, 2))
+            totals["total_measured_weekly_reduction_grams"],
+            (171.5 + 0 + 105.75) + 3 * 105.75)
+        self.assertIn("at least 3 members", summary["privacy_note"])
+
+    def test_one_member_team_reveals_nothing_publicly(self):
+        """Before Phase 4 a one-person team's averages were that student's
+        own footprint, readable by anyone."""
+        self.team_of("Solo", {"riya_22": [DEFAULTS, LOWER]})
+        self.join_and_complete("riya_22", 1)
+        visitor = self.app.test_client()
+        summary = visitor.get("/api/campus/summary").get_json()
+        board = visitor.get("/api/campus/leaderboard").get_json()
+        team = summary["teams"][0]
+        for key in ("total_footprint_records", "average_latest_weekly_grams",
+                    "average_latest_eco_score",
+                    "total_measured_weekly_reduction_grams",
+                    "average_reduction_percent",
+                    "self_reported_challenges_completed"):
+            with self.subTest(key=key):
+                self.assertIsNone(team[key])
+                self.assertIsNone(board["unranked"][0][key])
+        for key in ("footprint_records",
+                    "total_measured_weekly_reduction_grams",
+                    "self_reported_challenges_completed"):
+            self.assertIsNone(summary["totals"][key])
+        self.assertEqual(board["leaderboard"], [])
 
     def test_sample_data_flagged_and_filterable(self):
         from backend.services import campus_service

@@ -199,7 +199,7 @@
     });
     var trend = $("pt-trend");
     if (trend) { clear(trend); }
-    ["pt-team-forms", "pt-team-leader", "pt-team-member"].forEach(function (id) { show($(id), false); });
+    ["pt-team-forms", "pt-team-leader", "pt-team-member", "pt-team-stats-box"].forEach(function (id) { show($(id), false); });
   }
 
   function refreshUser() {
@@ -807,12 +807,59 @@
     showIn.apply(null, [box].concat(nodes));
   }
 
+  /* A withheld team figure (fewer than 3 contributing members) is null. */
+  function shownOr(value, text) { return value === null || value === undefined ? "–" : text; }
+
+  function renderTeamStats(data) {
+    var box = $("pt-team-stats");
+    if (!box) { return; }
+    var t = data.team, r = data.ranking, you = data.you, min = data.min_group_size;
+    var pct = Number(t.average_reduction_percent);
+    var stats = el("div", "stats");
+    append(stats,
+      stat(r.ranked ? "#" + r.rank + " of " + r.ranked_teams : "Not ranked", "leaderboard position"),
+      stat(t.members_with_comparable_data + " of " + t.member_count, "members with 2+ saved weeks"),
+      stat(shownOr(t.average_reduction_percent, fmt(Math.abs(pct), 1) + "% " + (pct >= 0 ? "less" : "more")),
+           "avg. change in plastic"),
+      stat(shownOr(t.total_measured_weekly_reduction_grams,
+                   fmt(t.total_measured_weekly_reduction_grams, 0) + " g"), "measured reduction / week"),
+      stat(shownOr(t.average_latest_weekly_grams, fmt(t.average_latest_weekly_grams, 0) + " g"),
+           "avg. latest weekly plastic"),
+      stat(shownOr(t.self_reported_challenges_completed, String(t.self_reported_challenges_completed)),
+           "challenges completed (self-reported)"));
+    var nodes = [stats];
+    if (!r.ranked) { nodes.push(note("Not ranked yet: " + r.reason)); }
+    if (t.withheld.length) {
+      nodes.push(note("“–” means hidden for now: figures appear once at least " + min +
+                      " members contribute, so nobody's own results can be worked out."));
+    }
+    nodes.push(note(you.counted_in_ranking
+      ? (r.ranked ? "Your saved weeks count towards your team's ranking."
+                  : "Your saved weeks will count towards your team's ranking once it is ranked.")
+      : you.saved_weeks === 1
+        ? "Save one more week in the Calculator to count towards your team's ranking."
+        : you.saved_weeks
+          ? "Your saved weeks count towards your team's averages."
+          : "Save your footprint in the Calculator to count towards your team."));
+    showIn.apply(null, [box].concat(nodes));
+  }
+
+  function loadTeamStats(userId, team) {
+    show($("pt-team-stats-box"), !!team);
+    if (!team || !$("pt-team-stats")) { return; }
+    API.myTeamStats().then(forUser(userId, renderTeamStats)).catch(forUser(userId, function (err) {
+      showIn($("pt-team-stats"), note("Team statistics unavailable: " + errorText(err)));
+    }));
+  }
+
   function loadMyTeam(userId) {
     if (!$("pt-team-status")) { return; }
-    if (!userId) { renderTeam(null, ""); return; }
+    if (!userId) { renderTeam(null, ""); loadTeamStats("", null); return; }
     API.myTeam().then(forUser(userId, function (data) {
       renderTeam(data.team, userId);
+      loadTeamStats(userId, data.team);
     })).catch(forUser(userId, function (err) {
+      show($("pt-team-stats-box"), false);
       showIn($("pt-team-status"), note("Team unavailable: " + errorText(err)));
     }));
   }
@@ -935,10 +982,12 @@
         stat(String(t.teams), "teams"),
         stat(String(t.participants), "participants"),
         stat(String(t.participants_with_comparable_data), "with 2+ saved weeks"),
-        stat(String(t.footprint_records), "saved footprints"),
-        stat(fmt(t.total_measured_weekly_reduction_grams, 0) + " g", "measured reduction / week"),
-        stat(String(t.self_reported_challenges_completed), "challenges completed (self-reported)"));
-      showIn(box, data.contains_sample_data ? sampleBanner() : null, stats);
+        stat(shownOr(t.footprint_records, String(t.footprint_records)), "saved footprints"),
+        stat(shownOr(t.total_measured_weekly_reduction_grams,
+                     fmt(t.total_measured_weekly_reduction_grams, 0) + " g"), "measured reduction / week"),
+        stat(shownOr(t.self_reported_challenges_completed, String(t.self_reported_challenges_completed)),
+             "challenges completed (self-reported)"));
+      showIn(box, data.contains_sample_data ? sampleBanner() : null, stats, note(data.privacy_note));
     }).catch(function (err) { showIn(box, note("Summary unavailable: " + errorText(err))); });
   }
 
@@ -951,7 +1000,8 @@
       clear(box);
       if (data.contains_sample_data) { append(box, sampleBanner()); }
       if (!data.leaderboard.length) {
-        append(box, note("No team is ranked yet. A team is ranked once a member has saved at least two weeks."));
+        append(box, note("No team is ranked yet. A team is ranked once at least " + data.min_group_size +
+                         " of its members have saved two weeks."));
       } else {
         var rows = data.leaderboard.map(function (e) {
           var name = el("span");
@@ -966,9 +1016,10 @@
       }
       if (data.unranked.length) {
         var p = el("p", "note");
-        append(p, "Not ranked yet (need a member with two saved weeks): ");
+        append(p, "Not ranked yet (needs " + data.min_group_size + " members with two saved weeks): ");
         data.unranked.forEach(function (t, i) {
-          append(p, i ? ", " : "", el("span", null, t.team_name), t.is_sample ? sampleTag() : null);
+          append(p, i ? ", " : "", el("span", null, t.team_name), t.is_sample ? sampleTag() : null,
+                 " (" + t.members_with_comparable_data + " so far)");
         });
         append(box, p);
       }

@@ -704,13 +704,24 @@ async function api(method, url, body) {
 const hidden = (page, id) => page.$(id).hidden === true;
 const codeShown = (page) => (page.text("pt-team-status").match(/Join code: ([2-9A-Z]{4}-[2-9A-Z]{4})/) || [])[1];
 
-test("campus: create a team and lead it, ranked after 2 saves, a classmate joins with the code", async () => {
+async function saveTwoWeeks(page) {
+  page.$("go").click(); await page.settle(); page.$("pt-save").click(); await page.settle();
+  page.setInputs(LOWER); page.$("go").click(); await page.settle(); page.$("pt-save").click(); await page.settle();
+}
+
+async function joinWithCode(page, code) {
+  page.$("pt-join-code").value = code;
+  page.$("pt-join-form").dispatch("submit"); await page.settle();
+}
+
+test("campus: create and lead a team, classmates join with the code, ranked from 3 members", async () => {
   const leader = await account();
   const team = "Team " + freshId("t");
   const page = makePage({ user: leader });
   await page.settle();
   assert.match(page.text("pt-team-status"), /not in a team yet/);
   assert.ok(!hidden(page, "pt-team-forms") && hidden(page, "pt-team-leader") && hidden(page, "pt-team-member"));
+  assert.ok(hidden(page, "pt-team-stats-box"), "no team statistics outside a team");
   page.$("pt-team-name").value = "  " + team + "  ";
   page.$("pt-create-form").dispatch("submit"); await page.settle();
   assert.deepStrictEqual(posts(page, "/api/campus/teams")[0].body, { name: team });
@@ -720,28 +731,62 @@ test("campus: create a team and lead it, ranked after 2 saves, a classmate joins
   assert.ok(code, "the leader sees the join code");
   assert.ok(page.text("pt-team-msg").includes(code), "code repeated in the success message");
   assert.ok(hidden(page, "pt-team-forms") && !hidden(page, "pt-team-leader") && hidden(page, "pt-team-member"));
-  assert.match(page.text("pt-leaderboard"), new RegExp("Not ranked yet.*" + team));
+  assert.ok(!hidden(page, "pt-team-stats-box"));
+  assert.match(page.text("pt-team-stats"), /Save your footprint in the Calculator to count/);
+  assert.match(page.text("pt-leaderboard"), new RegExp("Not ranked yet.*" + team + " \\(0 so far\\)"));
 
-  page.$("go").click(); await page.settle(); page.$("pt-save").click(); await page.settle();
-  page.setInputs(LOWER); page.$("go").click(); await page.settle(); page.$("pt-save").click(); await page.settle();
-  const row = page.findAll(page.$("pt-leaderboard"), (e) => e.tagName === "TR").find((r) => r.textContent.includes(team));
-  assert.ok(row, "team ranked after two saves");
-  assert.match(row.textContent, /81\.1% less/);
-  assert.match(row.textContent, /1 of 1/);
-  assert.match(page.text("pt-leaderboard"), /How ranking works/);
-  assert.match(page.text("pt-summary"), /saved footprints/);
+  // Two saved weeks alone do not rank a team, and nothing from one
+  // student's data is published.
+  await saveTwoWeeks(page);
+  assert.match(page.text("pt-leaderboard"), new RegExp(team + " \\(1 so far\\)"));
+  let stats = page.text("pt-team-stats");
+  assert.match(stats, /Not rankedleaderboard position/);
+  assert.match(stats, /1 of 1members with 2\+ saved weeks/);
+  assert.match(stats, /–avg\. change in plastic/);
+  assert.match(stats, /–measured reduction/);
+  assert.match(stats, /Needs at least 3 members with two comparable saved weeks \(1 so far\)/);
+  assert.match(stats, /hidden for now/);
+  assert.match(stats, /Your saved weeks will count towards your team's ranking once it is ranked/);
+  assert.doesNotMatch(stats, /81\.1/);
+  assert.match(page.text("pt-summary"), /at least 3 members/);
 
   // A classmate joins with the code (any case, with or without the dash).
   const mate = makePage({ user: await account() });
   await mate.settle();
-  mate.$("pt-join-code").value = " " + code.toLowerCase() + " ";
-  mate.$("pt-join-form").dispatch("submit"); await mate.settle();
+  await joinWithCode(mate, " " + code.toLowerCase() + " ");
   assert.deepStrictEqual(posts(mate, "/api/campus/join")[0].body, { join_code: code.replace("-", "") });
   assert.match(mate.text("pt-team-msg"), new RegExp("You joined " + team));
   assert.match(mate.text("pt-team-status"), new RegExp("2 members.*leader: " + leader.username));
   assert.strictEqual(codeShown(mate), undefined, "members never see the join code");
   assert.ok(hidden(mate, "pt-team-forms") && hidden(mate, "pt-team-leader") && !hidden(mate, "pt-team-member"));
   assert.strictEqual(mate.$("pt-join-code").value, "");
+  await saveTwoWeeks(mate);
+  assert.match(mate.text("pt-team-stats"), /2 of 2members/);
+  assert.match(mate.text("pt-team-stats"), /–avg\. change/);
+
+  // The third member with two saved weeks ranks the team.
+  const third = makePage({ user: await account() });
+  await third.settle();
+  await joinWithCode(third, code);
+  assert.match(third.text("pt-team-stats"), /Save your footprint/);
+  await saveTwoWeeks(third);
+  const row = third.findAll(third.$("pt-leaderboard"), (e) => e.tagName === "TR").find((r) => r.textContent.includes(team));
+  assert.ok(row, "team ranked once 3 members have two saved weeks");
+  assert.match(row.textContent, /81\.1% less/);
+  assert.match(row.textContent, /3 of 3/);
+  stats = third.text("pt-team-stats");
+  assert.match(stats, /#\d+ of \d+leaderboard position/);
+  assert.match(stats, /81\.1% lessavg\. change in plastic/);
+  assert.doesNotMatch(stats, /hidden for now/);
+  assert.match(stats, /Your saved weeks count towards your team's ranking\./);
+  assert.match(third.text("pt-leaderboard"), /How ranking works/);
+  assert.match(third.text("pt-summary"), /saved footprints/);
+  // The leader sees the same team figures - and still no member list.
+  page.signOut(); await page.settle();
+  page.signIn(leader.username, leader.password); await page.settle();
+  assert.match(page.text("pt-team-stats"), /81\.1% lessavg\. change in plastic/);
+  assert.match(page.text("pt-team-stats"), /3 of 3members/);
+  assert.doesNotMatch(page.text("pt-team-stats") + page.text("pt-team-status"), /pt-[0-9a-f]{6,}/);
 });
 
 test("campus: wrong or malformed join codes explain what to do", async () => {
@@ -838,6 +883,7 @@ test("campus: signed out, the team forms are hidden and explain what to do", asy
   await page.settle();
   assert.ok(hidden(page, "pt-team-forms") && hidden(page, "pt-team-leader") && hidden(page, "pt-team-member"));
   assert.match(page.text("pt-team-status"), /Sign in above to create or join a team/);
+  assert.ok(hidden(page, "pt-team-stats-box"), "no team statistics when signed out");
 });
 
 test("XSS: a team name with HTML is shown as plain text everywhere", async () => {

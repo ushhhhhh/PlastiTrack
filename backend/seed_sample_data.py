@@ -30,6 +30,11 @@ SAMPLE = [
              "cup": 5, "wrap": 4},
             {"bottle": 4, "bag": 3, "straw": 1, "cutlery": 1, "box": 2,
              "cup": 4, "wrap": 4}]),
+        ("sample_ishaan", [
+            {"bottle": 6, "bag": 4, "straw": 2, "cutlery": 2, "box": 2,
+             "cup": 3, "wrap": 5},
+            {"bottle": 4, "bag": 2, "straw": 1, "cutlery": 1, "box": 2,
+             "cup": 2, "wrap": 4}]),
     ]),
     ("[SAMPLE] Eco Rangers", [
         ("sample_kabir", [
@@ -40,6 +45,12 @@ SAMPLE = [
         ("sample_zoya", [
             {"bottle": 2, "bag": 1, "straw": 0, "cutlery": 0, "box": 1,
              "cup": 1, "wrap": 3}]),
+        # Only 2 members with two saved weeks: shows an unranked team.
+        ("sample_neel", [
+            {"bottle": 5, "bag": 4, "straw": 2, "cutlery": 2, "box": 2,
+             "cup": 3, "wrap": 4},
+            {"bottle": 5, "bag": 3, "straw": 2, "cutlery": 1, "box": 2,
+             "cup": 3, "wrap": 4}]),
     ]),
 ]
 

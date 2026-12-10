@@ -242,6 +242,7 @@
       return request("POST", "/api/campus/join", { join_code: joinCode });
     },
     myTeam: function () { return request("GET", "/api/campus/my-team"); },
+    myTeamStats: function () { return request("GET", "/api/campus/my-team/stats"); },
     leaveTeam: function () { return request("POST", "/api/campus/my-team/leave", {}); },
     newTeamCode: function () { return request("POST", "/api/campus/my-team/new-code", {}); },
     removeMember: function (username) {
