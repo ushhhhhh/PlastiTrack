@@ -430,7 +430,8 @@ class DailyStreakTests(ApiTestCase):
         self.join("riya_22", 1)
         body = self.checkin("riya_22", 1, 0)
         self.assertEqual(body["checkin"], {"date": "2026-03-02",
-                                           "streak_day": 1, "journey": 1})
+                                           "streak_day": 1, "journey": 1,
+                                           "used_rest_day": False})
         self.assertFalse(body["challenge_completed"])
         self.assertEqual(body["message"], "Great job! Day 1 of 7 completed. "
                          "Come back tomorrow to continue your streak.")
@@ -507,28 +508,202 @@ class DailyStreakTests(ApiTestCase):
         self.assertEqual(st["days"][0]["date"], "2026-03-02")
         self.assertEqual(st["days"][6]["date"], "2026-03-08")
 
-    def test_missed_day_resets_streak_and_keeps_history(self):
+    # ---- one rest day per attempt ----------------------------------------
+
+    REST_USED = ("You missed a day, but your streak is safe! Your rest day "
+                 "has been used.")
+    RESET = ("Your streak has reset, but your previous progress is saved. "
+             "Start again today!")
+
+    def test_one_missed_day_continues_the_streak(self):
+        """Days 1-3 done, day 4 missed, day 5: continues at Day 4 of 7."""
         self.join("riya_22", 1)
-        for d in range(5):                        # days 1-5 done
+        for d in range(3):
             self.checkin("riya_22", 1, d)
-        st = self.streak("riya_22", 1, 6)          # day index 5 missed
+        st = self.streak("riya_22", 1, 3)          # day 4, not yet missed
+        self.assertEqual((st["state"], st["current_streak"]), ("ready", 3))
+        self.assertTrue(st["rest_day_available"])
+        st = self.streak("riya_22", 1, 4)          # day 5: day 4 was missed
+        self.assertEqual((st["state"], st["current_streak"],
+                          st["can_check_in"]), ("rest_day", 3, True))
+        self.assertEqual(st["message"], self.REST_USED)
+        self.assertEqual((st["rest_day_used"], st["rest_day_available"]),
+                         (True, False))
+        self.assertEqual(st["rest_day"], {"date": "2026-03-05",
+                                          "after_day": 3})
+        body = self.checkin("riya_22", 1, 4)
+        self.assertEqual(body["checkin"], {"date": "2026-03-06",
+                                           "streak_day": 4, "journey": 1,
+                                           "used_rest_day": True})
+        self.assertEqual(body["message"],
+                         self.REST_USED + " Day 4 of 7 completed.")
+        st = body["entry"]["streak"]
+        self.assertEqual((st["state"], st["current_streak"]),
+                         ("checked_in_today", 4))
+        self.assertEqual([d["done"] for d in st["days"]],
+                         [True] * 4 + [False] * 3)
+        # Done days carry their real dates; the rest day sits after day 3.
+        self.assertEqual([d["date"] for d in st["days"]],
+                         ["2026-03-02", "2026-03-03", "2026-03-04",
+                          "2026-03-06", "2026-03-07", "2026-03-08",
+                          "2026-03-09"])
+        self.assertEqual(st["rest_day"]["after_day"], 3)
+        body = self.checkin("riya_22", 1, 5)       # the next check-in
+        self.assertEqual(body["message"],
+                         "Great job! Your streak continues. Day 5 of 7 "
+                         "completed.")
+        self.assertEqual(body["checkin"]["used_rest_day"], False)
+        self.assertEqual([r[1:] for r in self.rows("riya_22", 1)],
+                         [(1, 1), (2, 1), (3, 1), (4, 1), (5, 1)])
+
+    def test_second_missed_day_resets_and_keeps_previous_progress(self):
+        self.join("riya_22", 1)
+        for d in (0, 1, 3, 4):        # miss day index 2 (rest day)
+            self.checkin("riya_22", 1, d)
+        st = self.streak("riya_22", 1, 6)          # miss index 5 as well
         self.assertEqual((st["state"], st["current_streak"],
                           st["can_check_in"]), ("missed", 0, True))
-        self.assertEqual(st["total_checkins"], 5)
-        body = self.checkin("riya_22", 1, 6)       # restart
-        self.assertEqual(body["checkin"]["streak_day"], 1)
-        self.assertEqual(body["checkin"]["journey"], 2)
-        self.assertEqual(body["entry"]["status"], "joined")
-        rows = self.rows("riya_22", 1)
-        self.assertEqual(len(rows), 6)             # history kept
-        self.assertEqual([r[2] for r in rows], [1] * 5 + [2])
-        # The missed day is not counted: 7 more consecutive days needed.
-        for d in range(7, 12):
+        self.assertEqual(st["message"], self.RESET)
+        self.assertEqual((st["previous_attempts"],
+                          st["best_previous_streak"],
+                          st["total_checkins"]), (1, 4, 4))
+        self.assertFalse(any(d["done"] for d in st["days"]))
+        self.assertIsNone(st["rest_day"])
+        body = self.checkin("riya_22", 1, 6)
+        self.assertEqual((body["checkin"]["streak_day"],
+                          body["checkin"]["journey"]), (1, 2))
+        st = body["entry"]["streak"]
+        # A new attempt gets its own rest day again.
+        self.assertEqual((st["rest_day_available"], st["previous_attempts"],
+                          st["best_previous_streak"], st["total_checkins"]),
+                         (True, 1, 4, 5))
+        self.assertEqual([r[1:] for r in self.rows("riya_22", 1)],
+                         [(1, 1), (2, 1), (3, 1), (4, 1), (1, 2)])
+
+    def test_two_consecutive_missed_days_reset(self):
+        self.join("riya_22", 1)
+        for d in range(3):
             self.checkin("riya_22", 1, d)
-        self.assertEqual(self.badges("riya_22"), [])
-        body = self.checkin("riya_22", 1, 12)
+        st = self.streak("riya_22", 1, 5)          # indices 3 and 4 missed
+        self.assertEqual((st["state"], st["message"]), ("missed", self.RESET))
+        body = self.checkin("riya_22", 1, 5)
+        self.assertEqual((body["checkin"]["streak_day"],
+                          body["checkin"]["journey"],
+                          body["checkin"]["used_rest_day"]), (1, 2, False))
+        self.assertEqual(body["entry"]["status"], "joined")
+        self.assertEqual(len(self.rows("riya_22", 1)), 4)
+
+    def test_long_absence_resets(self):
+        self.join("riya_22", 1)
+        for d in range(5):
+            self.checkin("riya_22", 1, d)
+        st = self.streak("riya_22", 1, 20)
+        self.assertEqual((st["state"], st["best_previous_streak"],
+                          st["total_checkins"]), ("missed", 5, 5))
+
+    def test_missing_a_day_after_day_six_still_completes(self):
+        self.join("riya_22", 1)
+        for d in range(6):
+            self.checkin("riya_22", 1, d)
+        st = self.streak("riya_22", 1, 7)          # index 6 missed
+        self.assertEqual((st["state"], st["current_streak"]),
+                         ("rest_day", 6))
+        body = self.checkin("riya_22", 1, 7)
         self.assertTrue(body["challenge_completed"])
-        self.assertEqual(body["entry"]["streak"]["journeys_started"], 2)
+        self.assertEqual(body["message"],
+                         "Congratulations! You completed your 7-day "
+                         "challenge!")
+        st = body["entry"]["streak"]
+        self.assertEqual((st["state"], st["current_streak"],
+                          st["completed_by_daily_streak"],
+                          st["rest_day_used"], st["rest_day_available"]),
+                         ("completed", 7, True, True, False))
+        self.assertEqual(st["rest_day"], {"date": "2026-03-08",
+                                          "after_day": 6})
+
+    def test_complete_with_one_rest_day_badge_and_passport(self):
+        self.save("riya_22", DEFAULTS)
+        before = self.client.get(
+            "/api/passport?user_id=riya_22").get_json()["measured_footprint"]
+        self.join("riya_22", 1)
+        for d in (0, 1, 2, 4, 5, 6):              # rest day at index 3
+            body = self.checkin("riya_22", 1, d)
+            self.assertEqual(body["badges"], [])
+        body = self.checkin("riya_22", 1, 7)       # 7th check-in, 8 days
+        self.assertTrue(body["challenge_completed"])
+        self.assertEqual([b["code"] for b in body["badges"]],
+                         ["first-step"])
+        self.assertEqual(body["badges"][0]["basis"], "self_reported")
+        passport = self.client.get("/api/passport?user_id=riya_22").get_json()
+        self.assertEqual(passport["self_reported_actions"]
+                         ["completed_challenges"], 1)
+        # Check-ins never count as measured plastic reduction.
+        self.assertEqual(passport["measured_footprint"], before)
+        # No more check-ins, no second badge.
+        self.checkin("riya_22", 1, 8, status=409)
+        self.assertEqual(self.badges("riya_22"), ["first-step"])
+
+    def test_duplicate_checkin_on_the_rest_day_return(self):
+        self.join("riya_22", 1)
+        self.checkin("riya_22", 1, 0)
+        self.checkin("riya_22", 1, 2)              # uses the rest day
+        second = self.checkin("riya_22", 1, 2, status=409)
+        self.assertIn("already checked in today", second["error"])
+        self.assertEqual([r[1:] for r in self.rows("riya_22", 1)],
+                         [(1, 1), (2, 1)])
+
+    def test_rest_day_cannot_be_reused_in_the_same_attempt(self):
+        self.join("riya_22", 1)
+        self.checkin("riya_22", 1, 0)
+        self.checkin("riya_22", 1, 2)              # rest day 1 used
+        st = self.streak("riya_22", 1, 3)
+        self.assertEqual((st["state"], st["rest_day_available"]),
+                         ("ready", False))
+        body = self.checkin("riya_22", 1, 5)       # another single miss
+        self.assertEqual((body["checkin"]["streak_day"],
+                          body["checkin"]["journey"]), (1, 2))
+
+    def test_all_attempts_are_preserved(self):
+        self.join("riya_22", 1)
+        for d in (0, 1, 2, 5, 6, 10, 11, 12, 13):  # three attempts
+            self.checkin("riya_22", 1, d)
+        rows = self.rows("riya_22", 1)
+        self.assertEqual([r[1:] for r in rows],
+                         [(1, 1), (2, 1), (3, 1),
+                          (1, 2), (2, 2),
+                          (1, 3), (2, 3), (3, 3), (4, 3)])
+        st = self.streak("riya_22", 1, 14)
+        self.assertEqual((st["current_streak"], st["previous_attempts"],
+                          st["best_previous_streak"], st["total_checkins"],
+                          st["journeys_started"]), (4, 2, 3, 9, 3))
+
+    def test_attempts_from_the_old_rule_are_not_rewritten(self):
+        """Before the rest day, one missed day started a new attempt. Those
+        rows stay exactly as they were; the new rule applies from the next
+        check-in."""
+        self.join("riya_22", 1)
+        conn = sqlite3.connect(self.db_path)
+        try:
+            for when, day, journey in (("2026-02-20", 1, 1),
+                                       ("2026-02-21", 2, 1),
+                                       ("2026-02-23", 1, 2)):
+                conn.execute(
+                    "INSERT INTO challenge_checkins (user_id, challenge_id,"
+                    " checkin_date, streak_day, journey, created_at) "
+                    "VALUES ('riya_22', 1, ?, ?, ?, 'old')",
+                    (when, day, journey))
+            conn.commit()
+        finally:
+            conn.close()
+        before = self.rows("riya_22", 1)
+        st = self.streak("riya_22", 1, -7)         # 2026-02-23 (+0)
+        self.assertEqual((st["current_streak"], st["best_previous_streak"]),
+                         (1, 2))
+        body = self.checkin("riya_22", 1, -5)      # 02-25: one day missed
+        self.assertEqual((body["checkin"]["streak_day"],
+                          body["checkin"]["journey"],
+                          body["checkin"]["used_rest_day"]), (2, 2, True))
+        self.assertEqual(self.rows("riya_22", 1)[:3], before)
 
     def test_badge_only_after_seven_consecutive_days(self):
         self.join("riya_22", 1)

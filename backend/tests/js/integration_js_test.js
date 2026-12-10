@@ -591,22 +591,54 @@ test("challenges: welcome back -> day 7 -> completed with badge", async () => {
   assert.strictEqual(buttonsIn(page, "pt-challenge-list", "Join challenge").length, 4);
 });
 
-test("challenges: a missed day resets the streak and offers a restart", async () => {
+const restMarks = (page) => page.findAll(page.$("pt-challenge-list"), (e) => /\bpt-day-rest\b/.test(e.className || ""));
+
+test("challenges: one missed day uses the rest day and the streak continues", async () => {
   const acct = await account(); const id = acct.id;
   await apiFetch(SERVER + "/api/challenges/join", { method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ user_id: id, challenge_id: 2 }) });
   const today = await serverToday(id);
-  seedCheckins(id, 2, [-5, -4, -3].map((k) => addDays(today, k)));     // then 2 days missed
+  seedCheckins(id, 2, [-4, -3, -2].map((k) => addDays(today, k)));     // days 1-3, then yesterday missed
   const page = makePage({ user: acct });
   await page.settle();
   let list = page.text("pt-challenge-list");
-  assert.match(list, /You missed a day, so your streak has reset\./);
-  assert.match(list, /earlier check-ins stay in your history/);
+  assert.match(list, /You missed a day, but your streak is safe! Your rest day has been used\. Check in today for Day 4 of 7\./);
+  assert.match(list, /3\/7 days/, "the streak is kept");
+  assert.match(list, /Rest day used .*missing another day will restart the challenge/);
+  assert.strictEqual(restMarks(page).length, 1, "one rest-day marker in the tracker");
+  const cells = page.findAll(page.$("pt-challenge-list"), (e) => e.tagName === "LI").map((li) => li.textContent);
+  assert.deepStrictEqual(cells.slice(0, 5).map((t) => t.replace(/ –.*$/, "")), ["✓Day 1", "✓Day 2", "✓Day 3", "☾Rest", "4Day 4"]);
+  assert.match(page.text("pt-checkin-reminder"), /Your streak is safe/);
+  assert.deepStrictEqual(checkInButtons(page).map((b) => b.textContent), ["Check in for today (Day 4)"]);
+  checkInButtons(page)[0].click();
+  await page.settle();
+  list = page.text("pt-challenge-list");
+  assert.match(list, /You missed a day, but your streak is safe! Your rest day has been used\. Day 4 of 7 completed\./);
+  assert.match(list, /4\/7 days/);
+  assert.strictEqual(restMarks(page).length, 1, "the rest day stays visible");
+  assert.doesNotMatch(list, /Previous best/, "no earlier attempt");
+});
+
+test("challenges: a second missed day resets, previous progress stays visible", async () => {
+  const acct = await account(); const id = acct.id;
+  await apiFetch(SERVER + "/api/challenges/join", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: id, challenge_id: 2 }) });
+  const today = await serverToday(id);
+  seedCheckins(id, 2, [-5, -4, -3].map((k) => addDays(today, k)));     // then 2 days missed in a row
+  const page = makePage({ user: acct });
+  await page.settle();
+  let list = page.text("pt-challenge-list");
+  assert.match(list, /Your streak has reset, but your previous progress is saved\. Start again today!/);
   assert.match(list, /0\/7 days/);
+  assert.match(list, /Previous best: 3 of 7 days · 3 check-ins in total\./);
+  assert.strictEqual(restMarks(page).length, 0);
   assert.deepStrictEqual(checkInButtons(page).map((b) => b.textContent), ["Check in for today (Day 1)"]);
   checkInButtons(page)[0].click();
   await page.settle();
-  assert.match(page.text("pt-challenge-list"), /Great job! Day 1 of 7 completed/);
+  list = page.text("pt-challenge-list");
+  assert.match(list, /Great job! Day 1 of 7 completed/);
+  assert.match(list, /Rest day available: you can miss one day without losing your streak\./, "a new attempt has its own rest day");
+  assert.match(list, /Previous best: 3 of 7 days · 4 check-ins in total\./);
 });
 
 test("challenges: server conflict message is shown, not swallowed", async () => {

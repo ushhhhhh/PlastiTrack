@@ -237,6 +237,32 @@ class ConcurrencyRegressionTests(LiveServerTestCase):
         self.assertEqual(data["challenges"][3]["streak"]["total_checkins"],
                          1)
 
+    def test_concurrent_checkins_on_a_rest_day_return(self):
+        """Simultaneous check-ins after one missed day: exactly one is
+        stored, it continues the streak (day 2, rest day used), never 500."""
+        from datetime import timedelta
+        from backend.database import get_db
+        from backend.services import challenge_service
+        self.live.json("POST", "/api/challenges/join",
+                       {"user_id": "racer_1", "challenge_id": 5})
+        with self.live.app.app_context():
+            challenge_service.check_in(
+                get_db(), "racer_1", 5,
+                today=challenge_service.server_today() - timedelta(days=2))
+        def post():
+            status, body = self.live.json(
+                "POST", "/api/challenges/checkin",
+                {"user_id": "racer_1", "challenge_id": 5})
+            return status, json.dumps(body)      # sortable by burst()
+        results = burst(post)
+        codes = [r[0] for r in results]
+        self.assertEqual(codes.count(201), 1, codes)
+        self.assertEqual(codes.count(409), len(codes) - 1, codes)
+        stored = json.loads(next(r[1] for r in results
+                                 if r[0] == 201))["checkin"]
+        self.assertEqual((stored["streak_day"], stored["journey"],
+                          stored["used_rest_day"]), (2, 1, True))
+
     def test_concurrent_duplicate_team_creation(self):
         self.live.session_cookie("racer_1")          # sign in beforehand
         codes = burst(lambda: self.live.json(

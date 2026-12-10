@@ -5,11 +5,20 @@ A joined challenge is a seven-day journey of DAILY check-ins:
 
 * one check-in per user, per challenge, per calendar day (enforced by a
   UNIQUE constraint in SQLite, not only by the frontend);
-* a check-in on the day after the previous one continues the streak; after a
-  missed calendar day the next check-in starts again at day 1 (earlier
-  check-ins stay in the history);
-* after ``duration_days`` consecutive check-ins the challenge is marked
-  completed - only then do the challenge badges count it.
+* a check-in on the day after the previous one continues the streak;
+* ONE REST DAY per attempt: one missed calendar day per attempt ("journey")
+  is forgiven - the next check-in still continues the streak (days 1, 2, 3,
+  miss day 4, check in on day 5 -> Day 4 of 7);
+* a second missed day in the same attempt (two days in a row, or another
+  single day later) ends the attempt: the next check-in starts a new
+  attempt at day 1. Earlier check-ins and attempts are never deleted;
+* after ``duration_days`` check-ins in one attempt (so within at most
+  duration_days + 1 calendar days) the challenge is marked completed - only
+  then do the challenge badges count it.
+
+The rest day needs no extra column: it is a one-day gap between two
+check-ins of the same attempt, so it is derived from the stored dates.
+Attempts recorded before the rest day existed are never rewritten.
 
 Calendar-day policy: "today" is the server's date, never the browser's. By
 default that is the server computer's local calendar day; set the config key
@@ -154,17 +163,13 @@ def check_in(db, user_id, challenge_ref, today=None):
         if row["status"] == "completed":
             raise ConflictError("This challenge is already completed.")
 
-        last = _last_checkin(db, user_id, challenge["id"])
-        if last is not None and last["date"] >= today:
+        rows = _checkins(db, user_id, challenge["id"])
+        if rows and rows[-1]["date"] >= today:
             raise ConflictError(
                 "You have already checked in today for this challenge. "
                 "Come back tomorrow to continue your streak.")
-        if (last is not None and last["date"] == today - timedelta(days=1)
-                and last["streak_day"] < duration):
-            streak_day, journey = last["streak_day"] + 1, last["journey"]
-        else:                      # first check-in, or a day was missed
-            streak_day = 1
-            journey = last["journey"] + 1 if last is not None else 1
+        streak_day, journey, uses_rest_day = _next_checkin(rows, today,
+                                                           duration)
 
         cur = db.execute(
             "INSERT INTO challenge_checkins (user_id, challenge_id, "
@@ -196,13 +201,19 @@ def check_in(db, user_id, challenge_ref, today=None):
     if completed:
         message = ("Congratulations! You completed your %d-day challenge!"
                    % duration)
+    elif uses_rest_day:
+        message = ("%s Day %d of %d completed."
+                   % (REST_DAY_USED_MESSAGE, streak_day, duration))
+    elif streak_day == 1:
+        message = ("Great job! Day 1 of %d completed. Come back tomorrow "
+                   "to continue your streak." % duration)
     else:
-        message = ("Great job! Day %d of %d completed. Come back tomorrow "
-                   "to continue your streak." % (streak_day, duration))
+        message = ("Great job! Your streak continues. Day %d of %d "
+                   "completed." % (streak_day, duration))
     return {
         "entry": entry,
         "checkin": {"date": today.isoformat(), "streak_day": streak_day,
-                    "journey": journey},
+                    "journey": journey, "used_rest_day": uses_rest_day},
         "challenge_completed": completed,
         "message": message,
     }
@@ -216,16 +227,52 @@ def complete_challenge(db, user_id, challenge_ref, today=None):
 
 # -------------------------------------------------------------- streaks ----
 
-def _last_checkin(db, user_id, challenge_id):
-    r = db.execute(
-        "SELECT checkin_date, streak_day, journey FROM challenge_checkins "
-        "WHERE user_id = ? AND challenge_id = ? "
-        "ORDER BY checkin_date DESC LIMIT 1",
-        (user_id, challenge_id)).fetchone()
-    if r is None:
-        return None
-    return {"date": date.fromisoformat(r["checkin_date"]),
-            "streak_day": r["streak_day"], "journey": r["journey"]}
+REST_DAYS_PER_ATTEMPT = 1
+REST_DAY_USED_MESSAGE = ("You missed a day, but your streak is safe! Your "
+                         "rest day has been used.")
+STREAK_RESET_MESSAGE = ("Your streak has reset, but your previous progress "
+                        "is saved. Start again today!")
+
+
+def _checkins(db, user_id, challenge_id):
+    """Every stored check-in for one user and challenge, oldest first."""
+    return [{"date": date.fromisoformat(r["checkin_date"]),
+             "streak_day": r["streak_day"], "journey": r["journey"]}
+            for r in db.execute(
+                "SELECT checkin_date, streak_day, journey FROM "
+                "challenge_checkins WHERE user_id = ? AND challenge_id = ? "
+                "ORDER BY checkin_date", (user_id, challenge_id))]
+
+
+def _missed_days(dates):
+    """Calendar days missed between consecutive check-in dates."""
+    return sum((b - a).days - 1 for a, b in zip(dates, dates[1:]))
+
+
+def _attempt(rows):
+    """The check-ins of the latest attempt (journey)."""
+    if not rows:
+        return []
+    return [r for r in rows if r["journey"] == rows[-1]["journey"]]
+
+
+def _next_checkin(rows, today, duration):
+    """What a check-in on `today` would be: (streak_day, journey,
+    uses_rest_day). The single rule for both check_in and streak_info.
+
+    It continues the latest attempt if, counting the days missed before
+    today, the attempt has missed at most REST_DAYS_PER_ATTEMPT days;
+    otherwise it starts a new attempt at day 1."""
+    if not rows:
+        return 1, 1, False
+    last = rows[-1]
+    attempt = _attempt(rows)
+    missed_before = _missed_days([r["date"] for r in attempt])
+    missed_now = (today - last["date"]).days - 1
+    if (missed_now >= 0 and last["streak_day"] < duration
+            and missed_before + missed_now <= REST_DAYS_PER_ATTEMPT):
+        return last["streak_day"] + 1, last["journey"], missed_now > 0
+    return 1, last["journey"] + 1, False
 
 
 def streak_info(db, user_id, challenge, status, today=None):
@@ -236,32 +283,54 @@ def streak_info(db, user_id, challenge, status, today=None):
       not_started      joined, no check-in yet - today's check-in is open
       checked_in_today today is done; next check-in tomorrow
       ready            checked in yesterday; today's check-in is open
-      missed           a calendar day was missed; the streak is reset and
-                       the next check-in restarts at day 1
+      rest_day         yesterday was missed but the attempt's rest day was
+                       still free: the streak is safe, today's check-in
+                       continues it (and uses the rest day)
+      missed           a second day was missed: the streak is reset, the
+                       next check-in starts a new attempt at day 1
       completed        the challenge is completed
+
+    Also reported: whether the attempt's rest day is still available, which
+    day it was (if used), and the previous attempts' best progress and the
+    total number of check-ins, so earlier effort stays visible.
     """
     today = today or server_today()
     duration = challenge["duration_days"]
-    rows = db.execute(
-        "SELECT checkin_date, streak_day, journey FROM challenge_checkins "
-        "WHERE user_id = ? AND challenge_id = ? ORDER BY checkin_date",
-        (user_id, challenge["id"])).fetchall()
+    rows = _checkins(db, user_id, challenge["id"])
     last = rows[-1] if rows else None
-    last_date = date.fromisoformat(last["checkin_date"]) if last else None
+    last_date = last["date"] if last else None
 
     if status == "completed":
         state = "completed"
-        current = last["streak_day"] if last else 0
     elif last is None:
-        state, current = "not_started", 0
+        state = "not_started"
     elif last_date >= today:
-        state, current = "checked_in_today", last["streak_day"]
-    elif last_date == today - timedelta(days=1):
-        state, current = "ready", last["streak_day"]
+        state = "checked_in_today"
     else:
-        state, current = "missed", 0
+        _, journey, uses_rest_day = _next_checkin(rows, today, duration)
+        if journey != last["journey"]:
+            state = "missed"
+        else:
+            state = "rest_day" if uses_rest_day else "ready"
 
-    can_check_in = state in ("not_started", "ready", "missed")
+    # The attempt shown in the tracker: the latest one, unless it has just
+    # been broken (missed) - then the next check-in starts a fresh one.
+    attempt = _attempt(rows) if state not in ("missed", "not_started") \
+        else []
+    current = attempt[-1]["streak_day"] if attempt else 0
+    dates = [r["date"] for r in attempt]
+    rest_day = None
+    for prev, nxt in zip(attempt, attempt[1:]):
+        if (nxt["date"] - prev["date"]).days == 2:
+            rest_day = {"date": (prev["date"] + timedelta(days=1)).isoformat(),
+                        "after_day": prev["streak_day"]}
+    if state == "rest_day":                 # yesterday, used by today's
+        rest_day = {"date": (today - timedelta(days=1)).isoformat(),
+                    "after_day": current}
+    rest_used = (_missed_days(dates) >= REST_DAYS_PER_ATTEMPT
+                 or state == "rest_day")
+
+    can_check_in = state in ("not_started", "ready", "rest_day", "missed")
     if state == "completed":
         next_date = None
     elif state == "checked_in_today":
@@ -269,16 +338,22 @@ def streak_info(db, user_id, challenge, status, today=None):
     else:
         next_date = today
 
-    # Day 1..duration: the dates of the current streak, then the dates the
-    # remaining days fall on if the streak continues without a gap.
-    if current:
-        start = last_date - timedelta(days=current - 1)
-    else:
-        start = today
-    days = [{"day": i,
-             "date": (start + timedelta(days=i - 1)).isoformat(),
-             "done": i <= current}
-            for i in range(1, duration + 1)]
+    # Day 1..duration: the dates of this attempt's check-ins, then the dates
+    # the remaining days fall on if no further day is missed.
+    days = []
+    for i in range(1, duration + 1):
+        if i <= len(attempt):
+            day_date = attempt[i - 1]["date"]
+        else:
+            day_date = next_date + timedelta(days=i - current - 1) \
+                if next_date else None
+        days.append({"day": i,
+                     "date": day_date.isoformat() if day_date else None,
+                     "done": i <= current})
+
+    previous = [r for r in rows
+                if not attempt or r["journey"] != attempt[-1]["journey"]]
+    best_previous = max((r["streak_day"] for r in previous), default=None)
 
     return {
         "duration_days": duration,
@@ -291,11 +366,22 @@ def streak_info(db, user_id, challenge, status, today=None):
         "last_checkin_date": last_date.isoformat() if last_date else None,
         "total_checkins": len(rows),
         "journeys_started": last["journey"] if last else 0,
+        # One missed day per attempt is allowed (see module docstring).
+        "rest_days_allowed": REST_DAYS_PER_ATTEMPT,
+        "rest_day_used": rest_used,
+        "rest_day_available": state != "completed" and not rest_used,
+        "rest_day": rest_day,
+        # Earlier attempts (never deleted): how many, and the best day
+        # reached in any of them.
+        "previous_attempts": len({r["journey"] for r in previous}),
+        "best_previous_streak": best_previous,
         # False only for challenges completed with the old one-click button
         # (before daily check-ins existed); such data is kept as it was.
         "completed_by_daily_streak": (state == "completed" and current
                                       >= duration),
         "days": days,
+        "message": (REST_DAY_USED_MESSAGE if state == "rest_day" else
+                    STREAK_RESET_MESSAGE if state == "missed" else None),
         "self_reported": True,
     }
 

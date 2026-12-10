@@ -65,7 +65,7 @@ Each feature page has its own header, and the distinctive features get their own
 - **Home:** a "how your week adds up" diagram (your week → your passport → your campus) and an "honest numbers" section (Measured, Estimated, Potential, Self-reported).
 - **Campus Community:** a three-step "how ranking works" band.
 - **Impact Passport:** a record layout, with Measured and Self-reported side by side.
-- **Eco Challenges:** a progress bar from your real challenge statuses, a seven-day daily check-in tracker on every joined challenge (Day 1–7 with checkmarks, streak count, progress bar and next check-in date), plus medal-style badges (mint for measured, sand for self-reported).
+- **Eco Challenges:** a progress bar from your real challenge statuses, a seven-day daily check-in tracker on every joined challenge (Day 1–7 with checkmarks, the rest day marked ☾ when used, streak count, progress bar, next check-in date, whether the rest day is still available, and your previous best attempt), plus medal-style badges (mint for measured, sand for self-reported).
 - **Calculator:** highlighted CO₂e and eco score, and a glowing potential-savings panel.
 - **Sustainability Report:** a clear download panel.
 
@@ -92,7 +92,7 @@ The original header and the calculator markup (sections 1–3) are kept unchange
 | Feature | What you can do |
 |---|---|
 | **Save this week** (Calculator) and **My Dashboard** | Sign in and save the footprint you just calculated to your account, using the explicit **Save** button (Calculate never saves by itself). See whether your plastic use is going up or down, and list your saved weeks. |
-| **Eco Challenges** | Join a challenge, then check in once a day for seven days in a row (self-reported). A missed day resets the streak; after Day 7 the challenge is completed and earns its badge. Badges are labelled *Self-reported* or *Measured*. |
+| **Eco Challenges** | Join a challenge, then check in once a day for seven days (self-reported). One missed day per attempt is your rest day and keeps the streak; a second missed day resets it (earlier progress stays visible). After Day 7 the challenge is completed and earns its badge. Badges are labelled *Self-reported* or *Measured*. |
 | **Plastic Impact Passport** | Your saved records, latest eco score, completed challenges, change since your first save, and the cumulative estimate with its method explained. |
 | **Campus Community** | Create a team (you become its leader) or join one with the join code your leader gives you (one team per student), see your team's progress (the same for leader and members), and see campus totals and the leaderboard. Team figures appear only once at least 3 members contribute. Sample data is hidden unless you tick **Show sample data**, and every sample row is tagged "Sample". |
 
@@ -121,7 +121,7 @@ Good to know:
 |---|---|
 | **Footprint calculation API** | Python port of the exact `script.js` formulas and dataset, with strict input validation. |
 | **Weekly footprint history** | Saves calculations per user in SQLite. Lists past records, compares the latest with the previous one and shows whether usage is increasing or decreasing. |
-| **Eco challenges** | 5 built-in challenges. Users join, make one daily check-in per challenge per calendar day, and complete a challenge after 7 consecutive days. Streaks, missed-day resets and badges are all derived from stored check-ins. |
+| **Eco challenges** | 5 built-in challenges. Users join, make one daily check-in per challenge per calendar day, and complete a challenge after 7 check-ins with at most one missed day (the rest day). Streaks, rest days, resets and badges are all derived from stored check-ins. |
 | **Plastic Impact Passport** | Personal record: number of saved records, latest eco score, completed challenges, change since the first record, and a transparent cumulative-reduction estimate. |
 | **Campus sustainability challenge** | Team registration, participation records, team summaries and a leaderboard based only on measured, comparable footprint data. |
 
@@ -188,9 +188,12 @@ The recommendations come from a **rule-based** engine over a fixed dataset. No m
 - Joining starts a seven-day journey. Each day the user makes **one** check-in ("Check in for today").
 - **One check-in per user, per challenge, per calendar day.** This is enforced by a UNIQUE constraint in SQLite, inside a single write transaction, so repeated or simultaneous requests get HTTP 409 and never create a second record.
 - **Calendar day = the server's date**, never the browser's. By default it is the server computer's local day; set the Flask config key `CHECKIN_UTC_OFFSET_MINUTES` (e.g. `330` for India) to pin a fixed time zone.
-- A check-in on the day after the previous one continues the streak. **If a calendar day is missed**, the streak resets: the next check-in starts again at Day 1 (a new "journey"), and earlier check-ins stay in the history. A missed day is never counted.
-- After **7 consecutive check-ins** the challenge is marked completed and the existing self-reported badges count it. Joining or fewer than 7 days never earns a badge. Badges are derived from stored data, so they cannot be awarded twice, and a completed challenge accepts no further check-ins.
-- **Reminder:** while PlastiTrack is open, the ID bar (on every page except Home) shows "Welcome back! Your next daily check-in is ready." when a check-in is due. There are no background or push notifications.
+- A check-in on the day after the previous one continues the streak.
+- **One rest day per attempt:** one missed calendar day per attempt ("journey") is forgiven. Check in on days 1, 2 and 3, miss day 4, check in on day 5: that check-in is **Day 4 of 7** and the page says "You missed a day, but your streak is safe! Your rest day has been used." The tracker shows the missed day as a rest day (☾) and says whether the rest day is still available.
+- **A second missed day** in the same attempt (two days in a row, or another single day later) resets the streak: "Your streak has reset, but your previous progress is saved. Start again today!" The next check-in starts a new attempt at Day 1, which has its own rest day. A missed day is never counted as a check-in.
+- **Nothing is deleted.** Every check-in and every earlier attempt stays in the database; the tracker shows the best previous attempt and the total number of check-ins ("Previous best: 5 of 7 days · 9 check-ins in total"). The rest day needs no extra column: it is a one-day gap between two check-ins of the same attempt, worked out from the stored dates. Attempts recorded before the rest day existed are kept exactly as they were.
+- After **7 check-ins in one attempt** (so within at most 8 calendar days) the challenge is marked completed and the existing self-reported badges count it. Joining or fewer than 7 days never earns a badge. Badges are derived from stored data, so they cannot be awarded twice, and a completed challenge accepts no further check-ins.
+- **Reminder:** while PlastiTrack is open, the ID bar (on every page except Home) shows "Welcome back! Your next daily check-in is ready." when a check-in is due, or "Your streak is safe: you used your rest day." (naming only those challenges) after a missed day. There are no background or push notifications.
 - Challenges completed with the earlier one-click button (before daily check-ins) stay completed as they were.
 - Every badge is labelled `"basis": "self_reported"` or `"basis": "measured"`.
 
@@ -582,7 +585,7 @@ The passport also shows `annualised_reduction_kg_if_sustained`. This is a yearly
 | `footprint_items` | `footprint_id` → footprints, `item_id`, `weekly_quantity`, `weekly_grams` (PK: footprint_id + item_id) |
 | `challenges` | `id` PK, `slug` (unique), `title`, `description`, `related_item`, `duration_days` |
 | `user_challenges` | `user_id` → users, `challenge_id` → challenges, `status` (`joined`/`completed`), `joined_at`, `completed_at` (PK: user_id + challenge_id) |
-| `challenge_checkins` | `user_id` → users, `challenge_id` → challenges, `checkin_date` (YYYY-MM-DD, server calendar day), `streak_day` (1–7), `journey` (1st, 2nd… attempt), `created_at`. **UNIQUE (user_id, challenge_id, checkin_date)**: one check-in per day, enforced by SQLite. Rows are kept when a streak breaks. |
+| `challenge_checkins` | `user_id` → users, `challenge_id` → challenges, `checkin_date` (YYYY-MM-DD, server calendar day), `streak_day` (1–7; continues across the one rest day), `journey` (1st, 2nd… attempt), `created_at`. **UNIQUE (user_id, challenge_id, checkin_date)**: one check-in per day, enforced by SQLite. Rows are kept when a streak breaks. |
 | `teams` | `id` PK, `name` (unique, case-insensitive), `description`, `is_sample`, `created_at`, `leader_user_id` → users, `join_code` (unique; none for sample teams) |
 | `team_members` | `user_id` PK → users (one team per user), `team_id` → teams, `joined_at` |
 | `accounts` | `user_id` PK → users (the PlastiTrack ID), `username` (unique, case-insensitive), `password_hash` (scrypt), `session_version`, `created_at`, `last_login_at`, `password_changed_at` |
@@ -601,9 +604,9 @@ Badges are not stored. They are calculated from the tables above every time, so 
 
 (`.\.venv\Scripts\python.exe -m pytest backend/tests` also works if pytest is installed.)
 
-There are 199 Python tests in eight files:
+There are 209 Python tests in eight files:
 - `test_calculations.py` checks the formulas.
-- `test_api.py` uses the Flask test client. Its daily-streak tests use a simulated server clock to cover check-ins day by day, same-day duplicates, missed-day resets, badges only after 7 consecutive days, no duplicate badges, independent users, and no effect on measured data or the campus ranking.
+- `test_api.py` uses the Flask test client. Its daily-streak tests use a simulated server clock to cover check-ins day by day, same-day duplicates, one missed day kept by the rest day (Day 4 of 7 after missing day 4), two separate or two consecutive missed days resetting, a miss after Day 6 still completing, completing with the rest day (badge once, passport counts it, measured footprint unchanged), all earlier attempts preserved, attempts from before the rest day left unchanged, badges only after 7 check-ins, no duplicate badges, independent users, and no effect on measured data or the campus ranking.
 - `test_auth.py` covers student accounts: registration rules, hashed passwords, sign-in and sign-out, rate limits, session cookie flags, stolen/tampered/expired cookies, password changes, cross-site requests, legacy claim codes, the admin commands, database migrations (with backup and rollback) and the secret key.
 - `test_privacy.py` checks that records stay private: as one student it tries every personal-data endpoint against another student, and as a signed-out visitor. It confirms 401/403, that no data leaks and that the database is unchanged; it also covers unclaimed nicknames, sample data, ended sessions and that public endpoints stay public. (`accounts_helper.py` gives the older API tests a real signed-in session for each test user.)
 - `test_teams.py` covers teams: creating makes you leader, joining only with the code (any case, wrong codes rate limited), one team per student, leader-only actions refused for members and outsiders, removing and handing over by username, leaving and disbanding, that members never see the code or a member list, that nothing a leader does changes anyone's records, the database upgrade for existing teams and the `team-list` / `team-leader` admin commands. It also covers team statistics: figures from fewer than 3 members withheld, ranking from 3 members, leader and members seeing identical figures, no member ever identified, and a match with the public leaderboard.
@@ -611,7 +614,7 @@ There are 199 Python tests in eight files:
 - `test_http.py` starts a real multi-threaded HTTP server on a free port, so it can test concurrent requests and server restarts.
 - `test_frontend_js.py` runs the Node.js frontend tests:
   - `js/api_js_test.js` has 17 checks of the API helper.
-  - `js/integration_js_test.js` has 30 end-to-end checks, including a second tab signing in as another student, creating an account, signing out and in through the forms, changing a password, claiming an earlier nickname, and creating, joining, leading, leaving and disbanding a team, and a team that is ranked only once its third member has saved two weeks. It loads the real `script.js`, `api.js` and `integration.js` into one page and talks to a real Flask server. It proves the original calculator's output is identical with the integration loaded, that saving is explicit and happens once per calculation, that sample data is hidden by default, and that team names containing HTML are shown as plain text.
+  - `js/integration_js_test.js` has 31 end-to-end checks, including a rest day keeping the streak, a second missed day resetting it with the previous best shown, a second tab signing in as another student, creating an account, signing out and in through the forms, changing a password, claiming an earlier nickname, and creating, joining, leading, leaving and disbanding a team, and a team that is ranked only once its third member has saved two weeks. It loads the real `script.js`, `api.js` and `integration.js` into one page and talks to a real Flask server. It proves the original calculator's output is identical with the integration loaded, that saving is explicit and happens once per calculation, that sample data is hidden by default, and that team names containing HTML are shown as plain text.
 
   - `js/report_js_test.js` has 12 checks of the Sustainability Report against a real Flask server:
     - every figure matches the API;

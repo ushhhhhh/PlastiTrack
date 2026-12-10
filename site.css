@@ -467,6 +467,13 @@ html.pt-views .pt-streak-next b{font-size:.86rem;font-weight:650;color:var(--ph-
 .pt-day-next .pt-day-mark{color:var(--ph-accent-strong);border:1px solid var(--ph-accent);box-shadow:0 0 0 3px rgba(141,187,156,.14)}
 .pt-streak-status{margin:12px 0 0;font-size:.88rem;color:var(--ph-ink)}
 .pt-streak-missed .pt-streak-status{color:var(--ph-warn)}
+/* One rest day per attempt: the covered missed day, and its availability */
+.pt-streak-days-rest{grid-template-columns:repeat(8,minmax(0,1fr))}
+.pt-day-rest .pt-day-mark{color:var(--ph-warm);border:1px solid rgba(207,179,134,.55);background:rgba(207,179,134,.10);font-size:1rem}
+.pt-day-rest .pt-day-label{color:var(--ph-warm)}
+.pt-streak-rest,.pt-streak-history{margin:6px 0 0;font-size:.8rem;color:var(--ph-mu)}
+.pt-streak-rest::before{content:"☾ ";color:var(--ph-warm)}
+.pt-streak-rest-used{color:var(--ph-warm)}
 .pt-streak-completed .pt-streak-status{color:var(--ph-accent-strong);font-weight:600}
 /* In-app check-in reminder (ID bar) */
 .pt-reminder{margin:0 0 10px;padding:10px 14px;border-radius:10px;border:1px solid rgba(141,187,156,.35);background:rgba(141,187,156,.08);color:var(--ph-ink);font-size:.88rem}

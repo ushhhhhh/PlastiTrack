@@ -493,11 +493,14 @@
         return "Today's check-in is ready. Mark Day 1 once you have kept the challenge today.";
       case "ready":
         return "Welcome back! Your next daily check-in is ready (Day " + (st.current_streak + 1) + " of " + n + ").";
+      case "rest_day":
+        // Server text: "You missed a day, but your streak is safe! ..."
+        return st.message + " Check in today for Day " + (st.current_streak + 1) + " of " + n + ".";
       case "checked_in_today":
         return "Day " + st.current_streak + " of " + n + " completed today. Come back tomorrow to continue your streak.";
       case "missed":
-        return "You missed a day, so your streak has reset. Your earlier check-ins stay in your history. " +
-               "Check in today to restart at Day 1.";
+        // Server text: "Your streak has reset, but your previous progress is saved. Start again today!"
+        return st.message;
       case "completed":
         return st.completed_by_daily_streak
           ? "Congratulations! You completed your " + n + "-day challenge!"
@@ -507,7 +510,27 @@
     }
   }
 
-  /* Seven-day tracker: day cells, streak count, progress bar, next date. */
+  /* The attempt's one rest day: still available, or used (and when). */
+  function restDayText(st) {
+    if (st.state === "completed") {
+      return st.rest_day ? "Completed with your rest day used on " + fmtDay(st.rest_day.date) + "." : null;
+    }
+    if (st.state === "missed") { return null; }          // a fresh attempt starts today
+    return st.rest_day_available
+      ? "Rest day available: you can miss one day without losing your streak."
+      : "Rest day used" + (st.rest_day ? " (" + fmtDay(st.rest_day.date) + ")" : "") +
+        ": missing another day will restart the challenge.";
+  }
+
+  /* Earlier attempts are never deleted: show the effort they represent. */
+  function previousEffortText(st) {
+    if (!st.previous_attempts) { return null; }
+    return "Previous best: " + st.best_previous_streak + " of " + st.duration_days + " days · " +
+           st.total_checkins + " check-in" + (st.total_checkins === 1 ? "" : "s") + " in total.";
+  }
+
+  /* Seven-day tracker: day cells (and the rest day), streak count,
+     progress bar, next date, rest day and previous effort. */
   function streakTracker(st) {
     var n = st.duration_days, done = st.current_streak;
     var box = el("div", "pt-streak pt-streak-" + st.state);
@@ -534,7 +557,8 @@
     fill.style.width = (n ? Math.round(done / n * 100) : 0) + "%";
     append(track, fill);
 
-    var list = el("ol", "pt-streak-days");
+    var rest = st.rest_day;
+    var list = el("ol", "pt-streak-days" + (rest ? " pt-streak-days-rest" : ""));
     list.setAttribute("aria-label", "Daily check-ins");
     (st.days || []).forEach(function (d) {
       var isNext = !d.done && st.can_check_in && d.day === done + 1;
@@ -544,9 +568,22 @@
       append(li, mark, el("span", "pt-day-label", "Day " + d.day),
              el("span", "pt-sr", d.done ? " – checked in" : isNext ? " – ready today" : " – pending"));
       append(list, li);
+      if (rest && rest.after_day === d.day) {
+        // The missed day that the rest day covered, in its place.
+        var r = el("li", "pt-day pt-day-rest");
+        r.title = "Rest day: " + fmtDay(rest.date);
+        var rm = el("span", "pt-day-mark", "☾");
+        rm.setAttribute("aria-hidden", "true");
+        append(r, rm, el("span", "pt-day-label", "Rest"),
+               el("span", "pt-sr", " – rest day, missed but your streak was kept"));
+        append(list, r);
+      }
     });
 
-    return append(box, top, track, list, el("p", "pt-streak-status", streakStatusText(st)));
+    var restText = restDayText(st), effort = previousEffortText(st);
+    return append(box, top, track, list, el("p", "pt-streak-status", streakStatusText(st)),
+                  restText ? el("p", "pt-streak-rest" + (st.rest_day_available ? "" : " pt-streak-rest-used"), restText) : null,
+                  effort ? el("p", "pt-streak-history", effort) : null);
   }
 
   function challengeCard(c, userId) {
@@ -570,7 +607,8 @@
         actions.appendChild(challengeButton("Join challenge", userId, c, "join"));
       } else if (c.status === "joined" && c.streak && c.streak.can_check_in) {
         actions.appendChild(challengeButton(
-          "Check in for today (Day " + (c.streak.state === "ready" ? c.streak.current_streak + 1 : 1) + ")",
+          // current_streak is 0 for a new or reset attempt, and kept after a rest day.
+          "Check in for today (Day " + (c.streak.current_streak + 1) + ")",
           userId, c, "checkin"));
       } else if (c.status === "joined") {
         append(actions, el("small", null, "Today's check-in is done (self-reported)."));
@@ -614,11 +652,22 @@
     clear(box);
     if (!open.length) { box.hidden = true; return; }
     var welcome = open.some(function (c) { return c.streak.state === "ready"; });
+    // Streaks kept by the rest day are named on their own, so the "safe"
+    // message never covers a challenge whose streak was reset.
+    var safe = open.filter(function (c) { return c.streak.state === "rest_day"; });
+    var others = open.filter(function (c) { return c.streak.state !== "rest_day"; });
+    var titles = function (list) { return list.map(function (c) { return c.title; }).join("; "); };
     var link = el("a", null, "Go to Eco Challenges");
     link.href = "#challenges";
-    append(box,
-      el("b", null, welcome ? "Welcome back! Your next daily check-in is ready." : "Today's check-in is waiting."),
-      " " + open.map(function (c) { return c.title; }).join("; ") + ". ", link);
+    if (safe.length) {
+      append(box, el("b", null, "Your streak is safe: you used your rest day."),
+             " Check in today to keep it going: " + titles(safe) + ". " +
+             (others.length ? "Also open today: " + titles(others) + ". " : ""), link);
+    } else {
+      append(box,
+        el("b", null, welcome ? "Welcome back! Your next daily check-in is ready." : "Today's check-in is waiting."),
+        " " + titles(open) + ". ", link);
+    }
     box.hidden = false;
   }
 
