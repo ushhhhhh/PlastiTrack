@@ -15,6 +15,7 @@ Nothing here prints or logs a secret: only where things are.
 
 import glob
 import os
+import pathlib
 import sqlite3
 from datetime import datetime, timezone
 
@@ -69,7 +70,11 @@ def run_checks(app, host="0.0.0.0", https_proxy=None):
 
     # Database: present, every table there, schema up to date.
     try:
-        conn = sqlite3.connect("file:%s?mode=ro" % db_path, uri=True)
+        # Read-only, and never creates a missing file. as_uri() encodes
+        # characters such as '#' or '?' that would otherwise cut the path.
+        conn = sqlite3.connect(
+            pathlib.Path(os.path.abspath(db_path)).as_uri() + "?mode=ro",
+            uri=True)
         try:
             tables = {r[0] for r in conn.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table'")}

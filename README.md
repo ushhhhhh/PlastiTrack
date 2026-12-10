@@ -361,8 +361,10 @@ This project folder is inside OneDrive. OneDrive syncs files while they change, 
 ```powershell
 # Stop the server first (Ctrl + C), then:
 New-Item -ItemType Directory -Force C:\PlastiTrack-data
-.\.venv\Scripts\python.exe -m backend.manage backup                 # a safety copy first
-Copy-Item database\plastitrack.db C:\PlastiTrack-data\plastitrack.db
+# Copy from a fresh, consistent backup rather than the live file:
+.\.venv\Scripts\python.exe -m backend.manage backup
+$newest = Get-ChildItem database\backups\*-manual.db | Sort-Object LastWriteTime | Select-Object -Last 1
+Copy-Item $newest.FullName C:\PlastiTrack-data\plastitrack.db
 $env:PLASTITRACK_DB = "C:\PlastiTrack-data\plastitrack.db"
 $env:PLASTITRACK_SECRET_KEY = "<the key you made above>"
 .\.venv\Scripts\python.exe -m backend.manage check --host 0.0.0.0
@@ -395,7 +397,17 @@ Students then open `https://plastitrack.your-college.example/`. A hosting servic
 ### Backups and restore
 
 - `manage backup` writes a consistent copy (safe while the server runs) to `backups\` next to the database. Database upgrades also make one automatically. Old backups are never deleted automatically.
-- Make one at least weekly, e.g. with Windows Task Scheduler running `C:\path\to\PlastiTrack\.venv\Scripts\python.exe -m backend.manage backup` (with `PLASTITRACK_DB` set). The self-check warns when the newest backup is more than 7 days old.
+- Make one at least weekly. The self-check warns when the newest backup is more than 7 days old. To do it automatically, save this as `C:\PlastiTrack-data\backup-plastitrack.ps1` (change the project path to yours):
+
+  ```powershell
+  # A scheduled task does not see $env: settings made in a PowerShell
+  # window, so the script sets the database path itself.
+  $env:PLASTITRACK_DB = "C:\PlastiTrack-data\plastitrack.db"
+  Set-Location "C:\Users\<you>\OneDrive\Desktop\PlastiTrack"
+  & .\.venv\Scripts\python.exe -m backend.manage backup *>> C:\PlastiTrack-data\backup-log.txt
+  ```
+
+  In Task Scheduler, create a weekly task with the program `powershell.exe` and the arguments `-NoProfile -ExecutionPolicy Bypass -File C:\PlastiTrack-data\backup-plastitrack.ps1`. Check `backup-log.txt` after the first run: it should say `Backup written: C:\PlastiTrack-data\backups\…`. Without the `PLASTITRACK_DB` line, the task would back up the default database inside OneDrive instead.
 - Copy backups to a second place now and then (a USB drive). They contain students' records and password hashes, so keep them private.
 - **Restore:** stop the server, copy the backup over the database file (keep the broken one aside), start the server.
 
@@ -589,7 +601,7 @@ Badges are not stored. They are calculated from the tables above every time, so 
 
 (`.\.venv\Scripts\python.exe -m pytest backend/tests` also works if pytest is installed.)
 
-There are 197 Python tests in eight files:
+There are 199 Python tests in eight files:
 - `test_calculations.py` checks the formulas.
 - `test_api.py` uses the Flask test client. Its daily-streak tests use a simulated server clock to cover check-ins day by day, same-day duplicates, missed-day resets, badges only after 7 consecutive days, no duplicate badges, independent users, and no effect on measured data or the campus ranking.
 - `test_auth.py` covers student accounts: registration rules, hashed passwords, sign-in and sign-out, rate limits, session cookie flags, stolen/tampered/expired cookies, password changes, cross-site requests, legacy claim codes, the admin commands, database migrations (with backup and rollback) and the secret key.

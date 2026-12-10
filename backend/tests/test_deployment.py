@@ -299,6 +299,28 @@ class DeployCheckTests(DeploymentTestCase):
             self.assertTrue(deploy_check.inside_onedrive(
                 r"D:\OneDrive - College\PlastiTrack\a.db"))
 
+    def test_unusual_folder_names(self):
+        """A '#' in the data folder's name used to cut the path short
+        (false "missing tables" problem, server refused to start)."""
+        for name in ("Class #2", "Eco 100%", "spaces here",
+                     "\u0928\u093e\u092e"):
+            with self.subTest(folder=name):
+                folder = os.path.join(self.tmp, name)
+                os.makedirs(folder)
+                app = create_app({"TESTING": True,
+                                  "DATABASE": os.path.join(folder, "p.db")})
+                results = deploy_check.run_checks(app, host="127.0.0.1")
+                self.assertFalse(deploy_check.has_problems(results), results)
+                self.assertTrue(results[0][1].startswith("Database ready"))
+
+    def test_missing_database_is_reported_not_created(self):
+        app = create_app({"TESTING": True, "DATABASE": self.db_path})
+        os.remove(self.db_path)
+        results = deploy_check.run_checks(app, host="127.0.0.1")
+        self.assertIn("Cannot open the database",
+                      self.messages(results, "problem"))
+        self.assertFalse(os.path.exists(self.db_path))
+
     def test_outdated_database_is_a_problem(self):
         conn = sqlite3.connect(self.db_path)
         conn.execute("PRAGMA user_version = 1")
