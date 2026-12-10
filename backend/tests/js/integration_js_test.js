@@ -164,6 +164,7 @@ function makePage(options) {
     setTimeout, clearTimeout, console,
     fetch: (url, opts) => {
       calls.push({ url, method: (opts && opts.method) || "GET",
+                   headers: Object.assign({}, (opts && opts.headers) || {}),
                    body: opts && opts.body ? JSON.parse(opts.body) : undefined });
       inflight++;
       // A test's own fetch gets the cookie-aware one to pass requests on.
@@ -691,6 +692,32 @@ test("signing out and in as another student never shows the previous student's d
   assert.match(page.text("pt-history"), /No saved weeks yet/);
   assert.match(page.text("pt-passport"), /No passport yet/);
   assert.doesNotMatch(page.text("pt-passport"), new RegExp(a.id));
+});
+
+test("two tabs: after another student signs in elsewhere, this page never acts on their account", async () => {
+  const a = await account("taba"), b = await account("tabb");
+  const page = makePage({ user: a });
+  await page.settle();
+  assert.strictEqual(page.ctx.PlastiIntegration.state.userId, a.id);
+  // Another tab of the same browser signs in as b: the shared cookie changes,
+  // but this page still shows a.
+  page.jar.cookie = b.cookie;
+  page.$("go").click(); await page.settle();
+  page.$("pt-save").click(); await page.settle();
+  const save = posts(page, "/api/history")[0];
+  assert.strictEqual(save.headers["X-PlastiTrack-User"], a.id, "the page says which student it shows");
+  // Nothing was saved for either student, and the page now shows b.
+  assert.strictEqual((await api("GET", "/api/history?user_id=" + a.id)).total_records, 0);
+  assert.strictEqual((await api("GET", "/api/history?user_id=" + b.id)).total_records, 0);
+  assert.strictEqual(page.ctx.PlastiIntegration.state.userId, b.id);
+  assert.match(page.text("pt-account-who"), new RegExp("Signed in as .*" + b.username));
+  assert.match(page.text("pt-account-msg"),
+    new RegExp("You signed in as " + b.username + " in another tab or window.*Nothing was changed for " + a.username));
+  // From now on the page works normally for b.
+  page.$("go").click(); await page.settle();
+  page.$("pt-save").click(); await page.settle();
+  assert.strictEqual((await api("GET", "/api/history?user_id=" + b.id)).total_records, 1);
+  assert.strictEqual((await api("GET", "/api/history?user_id=" + a.id)).total_records, 0);
 });
 
 /* -------------------------------------------- stage 7: campus --- */

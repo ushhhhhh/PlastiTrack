@@ -7,6 +7,10 @@ Run from the project root (the folder that contains index.html):
 
 Then open http://127.0.0.1:5000/ for the original frontend (served
 unchanged) and http://127.0.0.1:5000/api/health for the API.
+
+This is the development server. To run PlastiTrack for a class, use the
+production server instead: python -m backend.serve (see README,
+"Deploying for a class").
 """
 
 import logging
@@ -17,6 +21,7 @@ from datetime import timedelta
 
 from flask import Flask, jsonify, request, send_from_directory
 from werkzeug.exceptions import HTTPException
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 from . import database
 from .calculations import DATASET_VERSION
@@ -59,10 +64,21 @@ def create_app(config=None):
         # Extra origins allowed to send POST requests (normally none: the
         # page and the API are served by this same server).
         TRUSTED_ORIGINS=[],
+        # Number of reverse proxies in front of this server (e.g. 1 for an
+        # HTTPS proxy such as Caddy or nginx). 0 = none: X-Forwarded-*
+        # headers are ignored, so nobody can fake their address.
+        PROXY_HOPS=_int_env("PLASTITRACK_PROXY_HOPS", 0),
     )
     if config:
         app.config.update(config)
     _configure_secret_key(app)
+    if app.config["PROXY_HOPS"]:
+        # Trust exactly that many proxies for the client address, scheme
+        # and host: per-address sign-in limits and the cross-site check
+        # then see the real student and the real https:// address.
+        hops = app.config["PROXY_HOPS"]
+        app.wsgi_app = ProxyFix(app.wsgi_app, x_for=hops, x_proto=hops,
+                                x_host=hops)
 
     database.init_app(app)
     for module in (footprint, history, challenges, passport, campus, auth):
@@ -95,6 +111,7 @@ def _configure_secret_key(app):
     else a random key generated once and kept in a '.secret_key' file next
     to the database (handy for local use; never committed to git)."""
     if app.config.get("SECRET_KEY"):
+        app.config.setdefault("SECRET_KEY_SOURCE", "config")
         return
     key = os.environ.get("PLASTITRACK_SECRET_KEY")
     if key:
@@ -102,6 +119,7 @@ def _configure_secret_key(app):
             raise RuntimeError("PLASTITRACK_SECRET_KEY must be at least 32 "
                                "characters long.")
         app.config["SECRET_KEY"] = key
+        app.config["SECRET_KEY_SOURCE"] = "environment"
         return
     folder = os.path.dirname(os.path.abspath(database.get_db_path(app)))
     os.makedirs(folder, exist_ok=True)
@@ -117,6 +135,20 @@ def _configure_secret_key(app):
         with os.fdopen(fd, "w", encoding="ascii") as handle:
             handle.write(key)
     app.config["SECRET_KEY"] = key
+    app.config["SECRET_KEY_SOURCE"] = "file:" + path
+
+
+def _int_env(name, default):
+    raw = os.environ.get(name)
+    if raw in (None, ""):
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        raise RuntimeError("%s must be a whole number." % name)
+    if value < 0:
+        raise RuntimeError("%s must not be negative." % name)
+    return value
 
 
 def _register_origin_check(app):
@@ -144,10 +176,12 @@ def _register_origin_check(app):
         return response
 
 
-def _error(status, message, details=None):
+def _error(status, message, details=None, reason=None):
     body = {"error": message, "status": status}
     if details:
         body["details"] = details
+    if reason:
+        body["reason"] = reason   # machine-readable, e.g. "account_changed"
     return jsonify(body), status
 
 
@@ -162,7 +196,8 @@ def _register_error_handlers(app):
 
     @app.errorhandler(ConflictError)
     def handle_conflict(exc):
-        return _error(409, exc.message)
+        return _error(409, exc.message,
+                      reason=getattr(exc, "REASON", None))
 
     @app.errorhandler(AuthenticationError)
     def handle_unauthenticated(exc):

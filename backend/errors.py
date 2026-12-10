@@ -42,3 +42,12 @@ class RateLimitError(RuntimeError):
         super().__init__(message)
         self.message = message
         self.retry_after = max(1, int(retry_after_seconds))
+
+
+class AccountChangedError(ConflictError):
+    """409 Conflict with reason "account_changed": the page says it shows
+    one student (X-PlastiTrack-User header) but the browser is now signed
+    in as another, e.g. after signing in as someone else in another tab.
+    Nothing is read or changed; the page reloads the current account."""
+
+    REASON = "account_changed"

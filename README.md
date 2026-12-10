@@ -161,6 +161,7 @@ The recommendations come from a **rule-based** engine over a fixed dataset. No m
 - **Sample data** (`sample_` users) can never sign in; it is visible only inside the campus totals and leaderboard.
 - API answers are sent with `Cache-Control: no-store`, so a shared browser or a proxy never keeps a copy of someone's records.
 - If your session ends while the page is open (it expired, or you signed out on another device), the page switches to signed-out and says so. A printed report is removed from the page when the account changes.
+- **Two tabs, two students:** a browser has one sign-in for all its tabs. If tab A shows one student and someone signs in as another student in tab B, tab A's buttons must not act on the new account. Each request from the page names the student it shows (`X-PlastiTrack-User` header). If that is no longer who is signed in, the server refuses with **409** `"reason": "account_changed"`, nothing is read or changed, and the page switches to the account that is really signed in and says so.
 
 ### Campus teams: leaders and join codes
 
@@ -225,12 +226,14 @@ PlastiTrack/
 ├── database/
 │   ├── plastitrack.db                 ← created automatically (not committed)
 │   ├── .secret_key                    ← session signing key for local use (not committed)
-│   └── backups/                       ← copies made before each database upgrade (not committed)
+│   └── backups/                       ← copies from upgrades and `manage backup` (not committed)
 └── backend/
     ├── app.py                 Flask app, sessions, cross-site check, error handling, serves the frontend
     ├── database.py            SQLite schema, auto table creation, challenge catalogue
     ├── migrations.py          numbered database upgrades (PRAGMA user_version) with backup
-    ├── manage.py              admin commands: legacy claim codes, password reset
+    ├── manage.py              admin commands: claim codes, password reset, teams, backup, check
+    ├── serve.py               production server (waitress) with the deployment self-check
+    ├── deploy_check.py        deployment self-check: database, secret key, HTTPS, OneDrive, backups
     ├── models.py              data-access helpers (SQL for users and footprints)
     ├── calculations.py        dataset + formulas ported from script.js
     ├── errors.py              error types → HTTP 400 / 401 / 403 / 404 / 409 / 429
@@ -243,7 +246,8 @@ PlastiTrack/
     │   ├── passport_service.py    campus_service.py
     │   ├── auth_service.py        accounts, passwords, sessions, rate limits, claims
     └── tests/
-        ├── test_calculations.py   test_api.py   test_auth.py   test_http.py   test_frontend_js.py
+        ├── test_calculations.py   test_api.py   test_auth.py   test_privacy.py   test_teams.py
+        ├── test_http.py   test_deployment.py   test_frontend_js.py
         ├── js_reference.js        runs the original script.js for comparison
         └── js/                    Node tests for api.js and integration.js
 ```
@@ -310,7 +314,7 @@ The database file `database\plastitrack.db` and all its tables are created autom
 
 **Database upgrades** run automatically on start-up. Each one is numbered (SQLite `PRAGMA user_version`), runs once, inside one transaction, and only adds tables or columns. If the database already holds data, a full copy is saved first in `database\backups\`.
 
-**Session secret key.** Session cookies are signed with a secret key. For local use one is generated automatically and kept in `database\.secret_key` (not committed to git). When deploying, set `$env:PLASTITRACK_SECRET_KEY` to a random value of at least 32 characters, and `$env:PLASTITRACK_SECURE_COOKIES = "1"` when the site is served over HTTPS.
+**Session secret key.** Session cookies are signed with a secret key. For local use one is generated automatically and kept in `database\.secret_key` (not committed to git). For a class, see *Deploying for a class*.
 
 **Admin commands** (run on the server computer):
 
@@ -320,7 +324,84 @@ The database file `database\plastitrack.db` and all its tables are created autom
 .\.venv\Scripts\python.exe -m backend.manage reset-password <username>   # temporary password
 .\.venv\Scripts\python.exe -m backend.manage team-list                   # teams, join codes, leaders
 .\.venv\Scripts\python.exe -m backend.manage team-leader 1 <username>    # make a member the leader
+.\.venv\Scripts\python.exe -m backend.manage backup                      # copy the database to database\backups\
+.\.venv\Scripts\python.exe -m backend.manage check                       # deployment self-check
 ```
+
+## Deploying for a class
+
+`python -m backend.app` is Flask's **development** server: fine on your own laptop, not for a class. For a class use the **production server**, which runs PlastiTrack with [waitress](https://docs.pylonsproject.org/projects/waitress/) (installed by `requirements.txt`):
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.serve                          # this computer only, port 8000
+.\.venv\Scripts\python.exe -m backend.serve --host 0.0.0.0           # other computers on the network
+```
+
+Every time it starts it runs the **deployment self-check** and prints the result (`manage check` runs the same check on its own). Lines marked `WARN` should be fixed before real students use it; a `PROBLEM` (for example a setting that would stop anyone from signing in) stops the server from starting.
+
+### Settings (environment variables)
+
+| Variable | What it does |
+|---|---|
+| `PLASTITRACK_DB` | Path of the database file. Default `database\plastitrack.db` inside the project. |
+| `PLASTITRACK_SECRET_KEY` | Key that signs sign-in cookies, at least 32 characters. Without it a key file is created next to the database. Changing it signs everybody out. |
+| `PLASTITRACK_SECURE_COOKIES` | `1` = the sign-in cookie is only sent over HTTPS. Set it only behind an HTTPS proxy. |
+| `PLASTITRACK_PROXY_HOPS` | Number of HTTPS proxies in front of the server (normally `1`). Then the real student address (sign-in limits) and the `https://` address (cross-site check) come from the proxy. Leave it unset without a proxy, so nobody can fake their address. |
+
+Make a secret key once and keep it somewhere safe (not in OneDrive, not in git):
+
+```powershell
+.\.venv\Scripts\python.exe -c "import secrets; print(secrets.token_hex(32))"
+```
+
+### Step 1: move the data out of OneDrive
+
+This project folder is inside OneDrive. OneDrive syncs files while they change, which can lock the live database or make "conflict copies" of it, and it copies `database\.secret_key` to the cloud. For a class, keep the data in a normal folder:
+
+```powershell
+# Stop the server first (Ctrl + C), then:
+New-Item -ItemType Directory -Force C:\PlastiTrack-data
+.\.venv\Scripts\python.exe -m backend.manage backup                 # a safety copy first
+Copy-Item database\plastitrack.db C:\PlastiTrack-data\plastitrack.db
+$env:PLASTITRACK_DB = "C:\PlastiTrack-data\plastitrack.db"
+$env:PLASTITRACK_SECRET_KEY = "<the key you made above>"
+.\.venv\Scripts\python.exe -m backend.manage check --host 0.0.0.0
+```
+
+`$env:` settings last for this PowerShell window only; put them at the top of a small start script (`start-plastitrack.ps1`, kept outside OneDrive) so every start uses the same database and key. Students have to sign in again once after the key changes.
+
+### Step 2a: a demo on a trusted network (plain HTTP)
+
+```powershell
+.\.venv\Scripts\python.exe -m backend.serve --host 0.0.0.0 --port 8000
+```
+
+Allow Python through Windows Firewall when asked (private networks only), find the laptop's address with `ipconfig` (for example `192.168.1.20`), and students open `http://192.168.1.20:8000/`. **Over plain HTTP, passwords travel unencrypted across the network**: use this only for a short demo on a network you trust, and ask students not to reuse a password from anywhere else.
+
+### Step 2b: real use (HTTPS)
+
+Put an HTTPS proxy in front and let only the proxy reach PlastiTrack. For example with [Caddy](https://caddyserver.com/), which gets a certificate automatically for a domain name that points at the computer:
+
+```powershell
+$env:PLASTITRACK_PROXY_HOPS = "1"
+$env:PLASTITRACK_SECURE_COOKIES = "1"
+.\.venv\Scripts\python.exe -m backend.serve --host 127.0.0.1 --port 8000
+# in a second window:
+caddy reverse-proxy --from plastitrack.your-college.example --to 127.0.0.1:8000
+```
+
+Students then open `https://plastitrack.your-college.example/`. A hosting service that runs Python apps behind HTTPS works the same way: start `python -m backend.serve`, and set the four variables above.
+
+### Backups and restore
+
+- `manage backup` writes a consistent copy (safe while the server runs) to `backups\` next to the database. Database upgrades also make one automatically. Old backups are never deleted automatically.
+- Make one at least weekly, e.g. with Windows Task Scheduler running `C:\path\to\PlastiTrack\.venv\Scripts\python.exe -m backend.manage backup` (with `PLASTITRACK_DB` set). The self-check warns when the newest backup is more than 7 days old.
+- Copy backups to a second place now and then (a USB drive). They contain students' records and password hashes, so keep them private.
+- **Restore:** stop the server, copy the backup over the database file (keep the broken one aside), start the server.
+
+### Logs
+
+The production server logs start-up, warnings and errors to the console. Request bodies are never logged, so passwords never appear in logs. Passwords are stored only as scrypt hashes; the one exception is the temporary password printed by `manage reset-password`, which appears only in the coordinator's own console.
 
 ### Optional: sample data for testing the campus features
 ```powershell
@@ -388,10 +469,13 @@ All endpoints return JSON. Request bodies must be JSON with the header `Content-
 | 200 | OK |
 | 201 | Created (footprint saved, challenge joined, team created or joined) |
 | 400 | Invalid input. The response `details` lists each bad field. |
+| 401 | Not signed in (or the session ended) |
+| 403 | Not allowed: another student's records, a leader-only action, or a request from another website |
 | 404 | Unknown user, challenge, team or URL |
 | 405 | Wrong HTTP method |
-| 409 | Conflict: e.g. checking in to a challenge you have not joined or already completed, a second check-in on the same day, duplicate team name, user already in another team, mixing sample and real teams |
+| 409 | Conflict: e.g. checking in to a challenge you have not joined or already completed, a second check-in on the same day, duplicate team name, user already in another team, mixing sample and real teams. With `"reason": "account_changed"`: a different student is now signed in in this browser (see *Two tabs, two students*) |
 | 413 | Request body larger than 64 KB |
+| 429 | Too many attempts (sign-in, claim codes, join codes); `Retry-After` says how many seconds to wait |
 | 500 | Unexpected server error (details are logged in the server console, not sent to the client) |
 | 503 | Database busy or missing tables (`/api/health` reports which) |
 
@@ -505,16 +589,17 @@ Badges are not stored. They are calculated from the tables above every time, so 
 
 (`.\.venv\Scripts\python.exe -m pytest backend/tests` also works if pytest is installed.)
 
-There are 177 Python tests in seven files:
+There are 197 Python tests in eight files:
 - `test_calculations.py` checks the formulas.
 - `test_api.py` uses the Flask test client. Its daily-streak tests use a simulated server clock to cover check-ins day by day, same-day duplicates, missed-day resets, badges only after 7 consecutive days, no duplicate badges, independent users, and no effect on measured data or the campus ranking.
 - `test_auth.py` covers student accounts: registration rules, hashed passwords, sign-in and sign-out, rate limits, session cookie flags, stolen/tampered/expired cookies, password changes, cross-site requests, legacy claim codes, the admin commands, database migrations (with backup and rollback) and the secret key.
 - `test_privacy.py` checks that records stay private: as one student it tries every personal-data endpoint against another student, and as a signed-out visitor. It confirms 401/403, that no data leaks and that the database is unchanged; it also covers unclaimed nicknames, sample data, ended sessions and that public endpoints stay public. (`accounts_helper.py` gives the older API tests a real signed-in session for each test user.)
 - `test_teams.py` covers teams: creating makes you leader, joining only with the code (any case, wrong codes rate limited), one team per student, leader-only actions refused for members and outsiders, removing and handing over by username, leaving and disbanding, that members never see the code or a member list, that nothing a leader does changes anyone's records, the database upgrade for existing teams and the `team-list` / `team-leader` admin commands. It also covers team statistics: figures from fewer than 3 members withheld, ranking from 3 members, leader and members seeing identical figures, no member ever identified, and a match with the public leaderboard.
+- `test_deployment.py` covers deployment: two tabs signed in as different students (409 `account_changed`, nothing read or changed), passwords never in logs, API answers or the database file, the HTTPS-proxy setting (real client address and `https://` origin; forwarded headers ignored without it), the deployment self-check, the backup command, and real requests through the waitress production server.
 - `test_http.py` starts a real multi-threaded HTTP server on a free port, so it can test concurrent requests and server restarts.
 - `test_frontend_js.py` runs the Node.js frontend tests:
-  - `js/api_js_test.js` has 15 checks of the API helper.
-  - `js/integration_js_test.js` has 29 end-to-end checks, including creating an account, signing out and in through the forms, changing a password, claiming an earlier nickname, and creating, joining, leading, leaving and disbanding a team, and a team that is ranked only once its third member has saved two weeks. It loads the real `script.js`, `api.js` and `integration.js` into one page and talks to a real Flask server. It proves the original calculator's output is identical with the integration loaded, that saving is explicit and happens once per calculation, that sample data is hidden by default, and that team names containing HTML are shown as plain text.
+  - `js/api_js_test.js` has 17 checks of the API helper.
+  - `js/integration_js_test.js` has 30 end-to-end checks, including a second tab signing in as another student, creating an account, signing out and in through the forms, changing a password, claiming an earlier nickname, and creating, joining, leading, leaving and disbanding a team, and a team that is ranked only once its third member has saved two weeks. It loads the real `script.js`, `api.js` and `integration.js` into one page and talks to a real Flask server. It proves the original calculator's output is identical with the integration loaded, that saving is explicit and happens once per calculation, that sample data is hidden by default, and that team names containing HTML are shown as plain text.
 
   - `js/report_js_test.js` has 12 checks of the Sustainability Report against a real Flask server:
     - every figure matches the API;

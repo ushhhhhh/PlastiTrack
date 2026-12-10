@@ -1,1 +1,4 @@
 Flask>=3.0,<4
+# Production web server (python -m backend.serve). Not needed for the
+# development server (python -m backend.app) or the tests.
+waitress>=3.0.1,<4

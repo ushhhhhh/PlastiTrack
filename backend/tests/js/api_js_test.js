@@ -132,6 +132,26 @@ test("409 conflict message passed through", async () => {
   await assert.rejects(api.completeChallenge("riya_22", 1),
     (e) => e.status === 409 && /already completed/.test(e.message));
 });
+test("the page's student is sent with every request once set", async () => {
+  const { api, calls } = load({ fetch: () => reply(200, {}) });
+  await api.health();
+  assert.strictEqual(calls[0].opts.headers["X-PlastiTrack-User"], undefined, "no header before sign-in");
+  api.pageUser = "pt-abc123";
+  await api.getHistory("pt-abc123");
+  await api.saveFootprint("pt-abc123", { bottle: 1 });
+  assert.strictEqual(calls[1].opts.headers["X-PlastiTrack-User"], "pt-abc123");
+  assert.strictEqual(calls[2].opts.headers["X-PlastiTrack-User"], "pt-abc123");
+});
+test("409 account_changed calls onAccountChanged; other 409s do not", async () => {
+  let changed = 0;
+  const { api } = load({ fetch: (url) => url.indexOf("/api/history") === 0
+    ? reply(409, { error: "You signed in as a different student in another tab or window.", status: 409, reason: "account_changed" })
+    : reply(409, { error: "Already joined.", status: 409 }) });
+  api.onAccountChanged = () => { changed++; };
+  await assert.rejects(api.getHistory("pt-abc123"), (e) => e.status === 409 && /another tab/.test(e.message));
+  await assert.rejects(api.joinChallenge("pt-abc123", 1), (e) => e.status === 409);
+  assert.strictEqual(changed, 1);
+});
 test("500 and 503 give friendly messages, non-JSON body tolerated", async () => {
   const bad = load({ fetch: () => Promise.resolve({ ok: false, status: 500,
     text: () => Promise.resolve("<html>oops</html>") }) });

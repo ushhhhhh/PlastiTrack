@@ -5,7 +5,7 @@ from flask import Blueprint, jsonify
 
 from ..database import get_db
 from ..services import auth_service
-from . import json_body
+from . import json_body, signed_in_user_id
 
 bp = Blueprint("auth", __name__, url_prefix="/api/auth")
 
@@ -68,7 +68,7 @@ def change_password():
     out; this one stays signed in."""
     body = json_body()
     row = auth_service.change_password(
-        get_db(), auth_service.current_account()["user_id"],
+        get_db(), signed_in_user_id(),
         body.get("current_password"), body.get("new_password"))
     auth_service.start_session(row)
     return jsonify({"authenticated": True,

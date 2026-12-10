@@ -237,6 +237,7 @@
     }
     state.account = user || null;
     state.userId = user ? user.plastitrack_id : "";
+    API.pageUser = user ? user.plastitrack_id : null;
     show($("pt-account-in"), !!user);
     show($("pt-account-out"), !user);
     var who = $("pt-account-who");
@@ -1079,6 +1080,25 @@
       if (!state.account) { return; }
       setAccount(null);
       setMsg($("pt-account-msg"), "Your session has ended. Please sign in again.", "error");
+    };
+    // Someone signed in as another student in a different tab or window.
+    // The server refused the request (nothing was read or changed); show
+    // the account the browser is really signed in as now.
+    var switching = false;
+    API.onAccountChanged = function () {
+      if (switching) { return; }
+      switching = true;
+      var before = state.account;
+      API.me().then(function (who) {
+        var user = who && who.authenticated ? who.user : null;
+        setAccount(user);
+        setMsg($("pt-account-msg"), (user
+          ? "You signed in as " + user.username + " in another tab or window, so this page now shows that account."
+          : "You signed out in another tab or window.") +
+          (before ? " Nothing was changed for " + before.username + "." : ""), "error");
+      }, function () {
+        setAccount(null);
+      }).then(function () { switching = false; });
     };
     show($("pt-account-in"), false);
     updateSaveButton();

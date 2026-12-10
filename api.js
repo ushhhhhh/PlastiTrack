@@ -49,6 +49,10 @@
     var timer = controller
       ? setTimeout(function () { controller.abort(); }, api.TIMEOUT_MS) : null;
     var options = { method: method, headers: { "Accept": "application/json" } };
+    // The student this page is showing. If the browser has since signed in
+    // as someone else (another tab), the server refuses the request instead
+    // of acting on the other student's account.
+    if (api.pageUser) { options.headers["X-PlastiTrack-User"] = api.pageUser; }
     if (controller) { options.signal = controller.signal; }
     if (body !== undefined) {
       options.headers["Content-Type"] = "application/json";
@@ -67,6 +71,10 @@
           // Personal data needs a signed-in student; the session has ended
           // (expired, or signed out on another device).
           try { api.onUnauthorized(); } catch (e) { /* never break the request */ }
+        }
+        if (response.status === 409 && data && data.reason === "account_changed" &&
+            typeof api.onAccountChanged === "function") {
+          try { api.onAccountChanged(); } catch (e) { /* never break the request */ }
         }
         if (response.status === 503) {
           message = "The server is busy. Please try again in a moment.";
@@ -168,6 +176,11 @@
     validateQuantities: validateQuantities,
     describeFieldErrors: describeFieldErrors,
     request: request,
+    // Set by integration.js: the PlastiTrack ID of the student the page
+    // shows (sent as X-PlastiTrack-User), and what to do when the server
+    // says the browser is now signed in as someone else.
+    pageUser: null,
+    onAccountChanged: null,
 
     health: function () { return request("GET", "/api/health"); },
     calculate: function (quantities) {

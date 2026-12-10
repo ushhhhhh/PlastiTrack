@@ -27,6 +27,9 @@ def bool_arg(name, default):
                           {name: "must be true or false"})
 
 
+PAGE_USER_HEADER = "X-PlastiTrack-User"
+
+
 def signed_in_user_id(requested=None, required=True):
     """The PlastiTrack ID of the signed-in student - the ONLY user a
     personal-data request may read or change.
@@ -38,8 +41,14 @@ def signed_in_user_id(requested=None, required=True):
     * required=False lets public endpoints (the challenge catalogue) work
       for visitors: returns None when nobody is signed in and no user_id
       was named.
+    * The page sends the student it is showing in the X-PlastiTrack-User
+      header. If the browser is now signed in as someone else (another
+      tab), the request is refused with 409 "account_changed" and nothing
+      is read or changed - otherwise a button on the old page would act on
+      the new student's account.
     """
-    from ..errors import AuthenticationError, ForbiddenError
+    from ..errors import (AccountChangedError, AuthenticationError,
+                          ForbiddenError)
     from ..services import auth_service
 
     account = auth_service.current_account()
@@ -48,6 +57,12 @@ def signed_in_user_id(requested=None, required=True):
         if required or named:
             raise AuthenticationError("Please sign in to continue.")
         return None
+    expected = request.headers.get(PAGE_USER_HEADER)
+    if expected and expected != account["user_id"]:
+        raise AccountChangedError(
+            "You signed in as a different student in another tab or "
+            "window. This page has been updated to that account; nothing "
+            "was changed.")
     if named and requested != account["user_id"]:
         raise ForbiddenError("You can only access your own records.")
     return account["user_id"]

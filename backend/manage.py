@@ -25,13 +25,25 @@ Administration commands for PlastiTrack (run on the server computer only).
         Apply pending database migrations now (they also run automatically
         when the server starts). A backup is made first if data exists.
 
+    python -m backend.manage backup
+        Write a consistent copy of the database to <database folder>/
+        backups/ (safe while the server is running). Old backups are never
+        deleted automatically.
+
+    python -m backend.manage check [--host 0.0.0.0]
+        Deployment self-check (database, secret key, HTTPS, OneDrive,
+        backups) for running the server on that address. Exit code 1 if
+        there is a problem.
+
 The database used is PLASTITRACK_DB if set, else database/plastitrack.db.
 """
 
 import argparse
+import os
 import secrets
 import sys
 
+from . import deploy_check, migrations
 from .app import create_app
 from .database import get_db, get_db_path
 from .errors import ConflictError, NotFoundError, ValidationError
@@ -61,6 +73,10 @@ def main(argv=None):
     leader.add_argument("team_id", type=int)
     leader.add_argument("username")
     sub.add_parser("migrate", help="apply pending database migrations")
+    sub.add_parser("backup", help="copy the database to the backups folder")
+    check = sub.add_parser("check", help="deployment self-check")
+    check.add_argument("--host", default="0.0.0.0",
+                       help="address the server will listen on")
     args = parser.parse_args(argv)
 
     app = create_app()                 # also applies pending migrations
@@ -108,6 +124,16 @@ def main(argv=None):
                 print("'%s' now leads '%s'." % (args.username, name))
             elif args.command == "migrate":
                 print("Database %s is up to date." % get_db_path(app))
+            elif args.command == "backup":
+                path = migrations.backup_database(db, get_db_path(app),
+                                                  "manual")
+                print("Backup written: %s (%d KB)"
+                      % (path, os.path.getsize(path) // 1024))
+            elif args.command == "check":
+                results = deploy_check.run_checks(app, host=args.host)
+                deploy_check.print_checks(results)
+                if deploy_check.has_problems(results):
+                    return 1
         except (ValidationError, ConflictError, NotFoundError) as exc:
             print("Error: %s" % exc.message, file=sys.stderr)
             return 1
